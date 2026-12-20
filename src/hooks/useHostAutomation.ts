@@ -102,7 +102,7 @@ export function useHostAutomation({
           (r.settings.skips < 0 || r.skips_used < r.settings.skips);
 
         if (canSkip && active.length > 0 && skipVotes >= skipThreshold(active.length)) {
-          action = () => rerollImage(r, cur.boards, cur.players);
+          action = () => rerollImage(r, { boards: cur.boards, players: cur.players });
         } else if (timeUp || allIn) {
           action = () => advanceFromSubmission(r, subs);
         }

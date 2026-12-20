@@ -2,8 +2,9 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { MOCK_IMAGES } from "@/lib/mock";
-import { parsePinterestBoard } from "@/lib/pinterest";
+import { hiResPin, parsePinterestBoard, pinFallback } from "@/lib/pinterest";
 import { shuffle } from "@/lib/utils";
+import { supabase } from "@/lib/supabase";
 import { MAX_BOARDS } from "@/types/game";
 
 const VIBE_QUERIES: Record<string, string[]> = {
@@ -35,14 +36,12 @@ function decodeEntities(s: string) {
     .replace(/&amp;/g, "&");
 }
 
-/** All pin images in one RSS feed, upgraded to the 736px size */
+/** All pin images in one RSS feed, upgraded to full resolution (/originals/) */
 async function pinsFromRss(rssUrl: string): Promise<string[]> {
   const res = await fetch(rssUrl, NO_STORE);
   if (!res.ok) return [];
   const xml = decodeEntities(await res.text());
-  return [...xml.matchAll(/<img[^>]+src="([^"]+)"/g)].map((m) =>
-    m[1].replace(/\/\d+x\//, "/736x/")
-  );
+  return [...xml.matchAll(/<img[^>]+src="([^"]+)"/g)].map((m) => hiResPin(m[1]));
 }
 
 /** Every pin from every given feed, pooled and de-duplicated */
@@ -72,7 +71,9 @@ async function fromPinterestApi(): Promise<string[]> {
   return (json.items ?? [])
     .map(
       (p: any) =>
-        p.media?.images?.["600x"]?.url ?? p.media?.images?.originals?.url
+        p.media?.images?.originals?.url ??
+        p.media?.images?.["1200x"]?.url ??
+        p.media?.images?.["600x"]?.url
     )
     .filter(Boolean);
 }
@@ -106,7 +107,14 @@ async function fromPexels(query: string): Promise<string[]> {
   });
   if (!res.ok) return [];
   const json = await res.json();
-  return (json.photos ?? []).map((p: any) => p.src?.portrait).filter(Boolean);
+  // src.portrait is only 800x1200: ask the CDN for a sharp 1080x1920 crop instead
+  return (json.photos ?? [])
+    .map((p: any) =>
+      p.src?.original
+        ? `${p.src.original}?auto=compress&cs=tinysrgb&fit=crop&w=1080&h=1920`
+        : p.src?.portrait
+    )
+    .filter(Boolean);
 }
 
 /**
@@ -116,7 +124,9 @@ async function fromPexels(query: string): Promise<string[]> {
  */
 function choose(pool: string[], exclude: Set<string>) {
   const shuffled = shuffle(pool);
-  const fresh = shuffled.find((u) => !exclude.has(u));
+  // A pin shown as its 736px fallback still counts as used
+  const seen = (u: string) => exclude.has(u) || exclude.has(pinFallback(u) ?? "");
+  const fresh = shuffled.find((u) => !seen(u));
   return fresh
     ? { url: fresh, exhausted: false, poolSize: pool.length }
     : { url: shuffled[0], exhausted: true, poolSize: pool.length };
@@ -126,9 +136,66 @@ function reply(body: Record<string, unknown>) {
   return NextResponse.json(body, { headers: { "Cache-Control": "no-store" } });
 }
 
+/** Some pin originals are missing (different file type): fall back to 736px */
+async function verified(url: string): Promise<string> {
+  const alt = pinFallback(url);
+  if (!alt) return url;
+  try {
+    const res = await fetch(url, {
+      method: "HEAD",
+      cache: "no-store",
+      signal: AbortSignal.timeout(2500),
+    });
+    return res.ok ? url : alt;
+  } catch {
+    return alt;
+  }
+}
+
+/** The default photo pool: first source that returns anything */
+async function defaultPool(vibe: string | undefined): Promise<{ urls: string[]; source: string }> {
+  const query = pick(VIBE_QUERIES[vibe ?? "all"] ?? VIBE_QUERIES.all);
+  const adapters: { name: string; run: () => Promise<string[]> }[] = [
+    { name: "pinterest-rss", run: () => pooledPins(envFeeds()) },
+    { name: "pinterest-api", run: fromPinterestApi },
+    { name: "unsplash", run: () => fromUnsplash(query) },
+    { name: "pexels", run: () => fromPexels(query) },
+  ];
+  for (const a of adapters) {
+    try {
+      const urls = await a.run();
+      if (urls.length) return { urls, source: a.name };
+    } catch {
+      /* try next adapter */
+    }
+  }
+  return { urls: MOCK_IMAGES, source: "builtin" };
+}
+
+async function customImages(roomCode: unknown): Promise<string[]> {
+  if (typeof roomCode !== "string" || !/^[A-Z0-9]{4,8}$/.test(roomCode)) return [];
+  const { data, error } = await supabase
+    .from("room_images")
+    .select("url")
+    .eq("room_code", roomCode);
+  if (error || !data) return [];
+  return [
+    ...new Set(
+      data
+        .map((r: { url: unknown }) => r.url)
+        .filter((u): u is string => typeof u === "string" && /^https?:\/\//i.test(u))
+    ),
+  ].map(hiResPin);
+}
+
 interface Body {
+  /** Which sources to pool. Missing = defaults only (older clients). */
+  sources?: { default?: boolean; boards?: boolean; custom?: boolean };
   /** Pinterest board links or RSS URLs (any format: normalized here) */
   boards?: string[];
+  /** Room whose custom images (links + uploads) should be pooled. Looked up
+   *  here on the server so players' browsers never see each other's picks. */
+  roomCode?: string;
   vibe?: string;
   /** Image URLs already used in this room */
   exclude?: string[];
@@ -150,33 +217,34 @@ export async function POST(req: NextRequest) {
     ),
   ].slice(0, MAX_BOARDS);
 
-  // 1. The room's own Pinterest boards override everything else
-  if (boardFeeds.length) {
+  const sources = body.sources ?? { default: true };
+  const custom = sources.custom ? await customImages(body.roomCode) : [];
+
+  // Pool every ticked source together
+  const pool: string[] = [];
+  const used: string[] = [];
+  if (sources.boards && boardFeeds.length) {
     try {
       const pins = await pooledPins(boardFeeds);
-      if (pins.length) return reply({ ...choose(pins, exclude), source: "room-boards" });
+      if (pins.length) {
+        pool.push(...pins);
+        used.push("room-boards");
+      }
     } catch {
-      /* fall back to the defaults below */
+      /* board feeds down: other sources still count */
     }
   }
-
-  // 2. Default chain: Pinterest RSS (env) -> Pinterest API -> Unsplash -> Pexels -> built-in
-  const query = pick(VIBE_QUERIES[body.vibe ?? "all"] ?? VIBE_QUERIES.all);
-  const adapters: { name: string; run: () => Promise<string[]> }[] = [
-    { name: "pinterest-rss", run: () => pooledPins(envFeeds()) },
-    { name: "pinterest-api", run: fromPinterestApi },
-    { name: "unsplash", run: () => fromUnsplash(query) },
-    { name: "pexels", run: () => fromPexels(query) },
-  ];
-
-  for (const a of adapters) {
-    try {
-      const urls = await a.run();
-      if (urls.length) return reply({ ...choose(urls, exclude), source: a.name });
-    } catch {
-      /* try next adapter */
-    }
+  if (sources.custom && custom.length) {
+    pool.push(...custom);
+    used.push("custom");
+  }
+  // Defaults when ticked, or as the safety net when nothing else had images
+  if (sources.default || pool.length === 0) {
+    const d = await defaultPool(body.vibe);
+    pool.push(...d.urls);
+    used.push(d.source);
   }
 
-  return reply({ ...choose(MOCK_IMAGES, exclude), source: "builtin" });
+  const picked = choose([...new Set(pool)], exclude);
+  return reply({ ...picked, url: await verified(picked.url), source: used.join("+") });
 }

@@ -1,21 +1,45 @@
 "use client";
 
-import { useState } from "react";
-import { motion } from "framer-motion";
-import {
-  Heart,
-  MoreHorizontal,
-  Pause,
-  Play,
-  RotateCcw,
-  Send,
-  User,
-  Volume2,
-  VolumeX,
-  X,
-} from "lucide-react";
+import { memo, useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
+import { Heart, MoreHorizontal, Pause, Play, RotateCcw, Send, User, X } from "lucide-react";
 import MusicSticker from "./MusicSticker";
-import type { StickerPreset } from "@/types/game";
+import StoryImage from "./StoryImage";
+import {
+  DEFAULT_LOOK,
+  FILTERS,
+  STICKER_MAX_SCALE,
+  STICKER_MIN_SCALE,
+  filterCss,
+  stickerHome,
+  type StoryLook,
+} from "@/types/game";
+
+/** Stickers are laid out at this frame width, then scaled to the real card */
+export const DESIGN_W = 330;
+/** Snap to a center guide when within SNAP_IN %, let go only past SNAP_OUT %.
+ *  The gap (hysteresis) stops the sticker flickering on/off the guide. */
+const SNAP_IN = 2.5;
+const SNAP_OUT = 4.5;
+/** Same idea for rotation snapping to 0 / 90 / 180 / 270 degrees */
+const ROT_SNAP_IN = 4;
+const ROT_SNAP_OUT = 7;
+/** Horizontal swipe distance (px) that changes the filter */
+const SWIPE_PX = 40;
+
+export interface StickerTransform {
+  x: number;
+  y: number;
+  scale: number;
+  rotation: number;
+}
+
+export interface StoryEditor {
+  /** Sticker moved / resized / rotated (committed when the gesture ends) */
+  onChange: (t: StickerTransform) => void;
+  /** Swipe on the photo: +1 = next filter, -1 = previous */
+  onSwipe: (dir: 1 | -1) => void;
+}
 
 interface Props {
   imageUrl: string | null;
@@ -27,21 +51,44 @@ interface Props {
   elapsed: number;
   snippetSec: number;
   playing: boolean;
-  muted: boolean;
+  /** Sound is actually coming out (playing, not buffering/muted): animates the sticker */
+  stickerLive?: boolean;
   showTap: boolean;
   error?: string | null;
   onTogglePlay: () => void;
-  onToggleMute: () => void;
   onTap: () => void;
   /** Restart the snippet from its start */
   onReplay?: () => void;
-  sticker?: StickerPreset;
+  look?: StoryLook;
+  /** Submission screen: edit the sticker, swipe for filters */
+  editor?: StoryEditor;
   /** Rendered on top of the photo (e.g. floating reactions) */
   overlay?: React.ReactNode;
 }
 
-/** A realistic 9:16 Instagram Story frame. Purely presentational. */
-export default function StoryCard({
+type Pt = { x: number; y: number };
+type Gesture =
+  | { mode: "drag"; start: StickerTransform; grab: Pt }
+  | { mode: "pinch"; start: StickerTransform; d0: number; a0: number; mid0: Pt }
+  | { mode: "resize" | "rotate"; start: StickerTransform; c: Pt; d0: number; a0: number };
+
+const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
+const deg = (rad: number) => (rad * 180) / Math.PI;
+const dist = (a: Pt, b: Pt) => Math.hypot(a.x - b.x, a.y - b.y);
+const angle = (a: Pt, b: Pt) => deg(Math.atan2(b.y - a.y, b.x - a.x));
+
+/** Snap a value to a target with hysteresis (`wasSnapped` = it sat on the target last frame) */
+function snapTo(v: number, target: number, inside: number, outside: number, wasSnapped: boolean) {
+  return Math.abs(v - target) <= (wasSnapped ? outside : inside) ? target : v;
+}
+
+function snapRotation(r: number, prev: number) {
+  const nearest = Math.round(r / 90) * 90;
+  return snapTo(r, nearest, ROT_SNAP_IN, ROT_SNAP_OUT, prev % 90 === 0);
+}
+
+/** A realistic 9:16 Instagram Story frame. */
+function StoryCard({
   imageUrl,
   track,
   label,
@@ -51,54 +98,281 @@ export default function StoryCard({
   elapsed,
   snippetSec,
   playing,
-  muted,
+  stickerLive = playing,
   showTap,
   error,
   onTogglePlay,
-  onToggleMute,
   onTap,
   onReplay,
-  sticker = "pill",
+  look = DEFAULT_LOOK,
+  editor,
   overlay,
 }: Props) {
-  const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  const failed = failedUrl === imageUrl;
-  const progress = snippetSec > 0 ? elapsed / snippetSec : 0;
+  const frameRef = useRef<HTMLDivElement>(null);
+  const stickerRef = useRef<HTMLDivElement>(null);
+  const guideX = useRef<HTMLDivElement>(null);
+  const guideY = useRef<HTMLDivElement>(null);
+  const [unit, setUnit] = useState(0.9); // frame width / DESIGN_W
+  const unitRef = useRef(unit);
+  const [selected, setSelected] = useState(false);
+  const progress = snippetSec > 0 ? Math.min(1, elapsed / snippetSec) : 0;
+
+  // Keep the sticker the same size relative to the frame on every screen
+  useEffect(() => {
+    const el = frameRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([entry]) => {
+      const w = entry.contentRect.width;
+      if (w > 0) {
+        unitRef.current = w / DESIGN_W;
+        setUnit(w / DESIGN_W);
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  /* ------------------------- sticker transform ------------------------- */
+  const home = stickerHome(look.sticker);
+  const t: StickerTransform = {
+    x: look.x ?? (track ? home.x : 50),
+    y: look.y ?? (track ? home.y : 64),
+    scale: track ? look.scale : 1,
+    rotation: track ? look.rotation : 0,
+  };
+  const live = useRef<StickerTransform>(t);
+  const pointers = useRef(new Map<number, Pt>());
+  const gesture = useRef<Gesture | null>(null);
+  const rect = useRef<DOMRect | null>(null);
+  const raf = useRef(0);
+  const swipe = useRef<{ x: number; y: number; id: number } | null>(null);
+  const lastInv = useRef("");
+
+  const transformOf = (v: StickerTransform, u: number) =>
+    `translate(-50%, -50%) rotate(${v.rotation}deg) scale(${u * v.scale})`;
+
+  /** Write the live transform straight to the DOM (no React render per frame) */
+  const paint = () => {
+    raf.current = 0;
+    const el = stickerRef.current;
+    if (!el) return;
+    const v = live.current;
+    el.style.left = `${v.x}%`;
+    el.style.top = `${v.y}%`;
+    el.style.transform = transformOf(v, unitRef.current);
+    const inv = String(1 / (unitRef.current * v.scale));
+    if (inv !== lastInv.current) {
+      lastInv.current = inv; // inherited CSS var: only write it when scale changes
+      el.style.setProperty("--inv", inv);
+    }
+    const g = gesture.current;
+    const moving = g?.mode === "drag" || g?.mode === "pinch";
+    if (guideX.current) guideX.current.style.opacity = moving && v.x === 50 ? "1" : "0";
+    if (guideY.current) guideY.current.style.opacity = moving && v.y === 50 ? "1" : "0";
+  };
+  const schedule = () => {
+    if (!raf.current) raf.current = requestAnimationFrame(paint);
+  };
+  useEffect(() => () => cancelAnimationFrame(raf.current), []);
+
+  const toPct = (p: Pt) => {
+    const r = rect.current!;
+    return { x: ((p.x - r.left) / r.width) * 100, y: ((p.y - r.top) / r.height) * 100 };
+  };
+  const snapPos = (x: number, y: number) => {
+    const nx = clamp(x, 4, 96);
+    const ny = clamp(y, 6, 94);
+    const prev = live.current;
+    return {
+      x: snapTo(nx, 50, SNAP_IN, SNAP_OUT, prev.x === 50),
+      y: snapTo(ny, 50, SNAP_IN, SNAP_OUT, prev.y === 50),
+    };
+  };
+  const center = (): Pt => {
+    const r = rect.current!;
+    return {
+      x: r.left + (live.current.x / 100) * r.width,
+      y: r.top + (live.current.y / 100) * r.height,
+    };
+  };
+
+  const startDrag = (p: Pt) => {
+    const c = toPct(p);
+    live.current = { ...t, ...pickLive() };
+    gesture.current = {
+      mode: "drag",
+      start: { ...live.current },
+      grab: { x: c.x - live.current.x, y: c.y - live.current.y },
+    };
+  };
+  const startPinch = () => {
+    const [a, b] = [...pointers.current.values()];
+    gesture.current = {
+      mode: "pinch",
+      start: { ...live.current },
+      d0: Math.max(1, dist(a, b)),
+      a0: angle(a, b),
+      mid0: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
+    };
+  };
+  /** The current live transform while gesturing, else the props */
+  const pickLive = () => (gesture.current ? live.current : t);
+
+  const commit = () => {
+    cancelAnimationFrame(raf.current);
+    raf.current = 0;
+    gesture.current = null;
+    paint(); // hides the guides
+    const v = live.current;
+    editor?.onChange({
+      x: Math.round(v.x * 10) / 10,
+      y: Math.round(v.y * 10) / 10,
+      scale: Math.round(v.scale * 100) / 100,
+      rotation: Math.round(v.rotation),
+    });
+  };
+
+  const onDown = (e: React.PointerEvent) => {
+    if (!editor) return;
+    const el = (e.target as HTMLElement).closest<HTMLElement>("[data-gesture]");
+    const kind = el?.dataset.gesture;
+    const p = { x: e.clientX, y: e.clientY };
+
+    if (kind) {
+      frameRef.current!.setPointerCapture(e.pointerId);
+      rect.current = frameRef.current!.getBoundingClientRect();
+      pointers.current.set(e.pointerId, p);
+      setSelected(true);
+      if (kind === "sticker") {
+        if (pointers.current.size === 1) startDrag(p);
+        else startPinch();
+      } else {
+        live.current = { ...pickLive() };
+        const c = center();
+        gesture.current = {
+          mode: kind as "resize" | "rotate",
+          start: { ...live.current },
+          c,
+          d0: Math.max(1, dist(p, c)),
+          a0: angle(c, p),
+        };
+      }
+      return;
+    }
+
+    // Second finger on the photo while the sticker is held: pinch / twist it
+    if (gesture.current && pointers.current.size === 1) {
+      frameRef.current!.setPointerCapture(e.pointerId);
+      pointers.current.set(e.pointerId, p);
+      startPinch();
+      return;
+    }
+
+    // Plain tap / swipe on the photo
+    if (selected) setSelected(false);
+    swipe.current = { x: e.clientX, y: e.clientY, id: e.pointerId };
+  };
+
+  const onMove = (e: React.PointerEvent) => {
+    if (!pointers.current.has(e.pointerId)) return;
+    const p = { x: e.clientX, y: e.clientY };
+    pointers.current.set(e.pointerId, p);
+    const g = gesture.current;
+    if (!g) return;
+
+    if (g.mode === "drag") {
+      const c = toPct(p);
+      live.current = { ...live.current, ...snapPos(c.x - g.grab.x, c.y - g.grab.y) };
+    } else if (g.mode === "pinch" && pointers.current.size >= 2) {
+      const [a, b] = [...pointers.current.values()];
+      const r = rect.current!;
+      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      const pos = snapPos(
+        g.start.x + ((mid.x - g.mid0.x) / r.width) * 100,
+        g.start.y + ((mid.y - g.mid0.y) / r.height) * 100
+      );
+      live.current = {
+        ...pos,
+        scale: clamp((g.start.scale * dist(a, b)) / g.d0, STICKER_MIN_SCALE, STICKER_MAX_SCALE),
+        rotation: snapRotation(g.start.rotation + angle(a, b) - g.a0, live.current.rotation),
+      };
+    } else if (g.mode === "resize") {
+      live.current = {
+        ...live.current,
+        scale: clamp((g.start.scale * dist(p, g.c)) / g.d0, STICKER_MIN_SCALE, STICKER_MAX_SCALE),
+      };
+    } else if (g.mode === "rotate") {
+      live.current = {
+        ...live.current,
+        rotation: snapRotation(g.start.rotation + angle(g.c, p) - g.a0, live.current.rotation),
+      };
+    }
+    schedule();
+  };
+
+  const onUp = (e: React.PointerEvent) => {
+    if (pointers.current.has(e.pointerId)) {
+      pointers.current.delete(e.pointerId);
+      const g = gesture.current;
+      if (g?.mode === "pinch" && pointers.current.size === 1) {
+        // One finger lifted: keep dragging with the other, no jump
+        const [rest] = [...pointers.current.values()];
+        const c = toPct(rest);
+        gesture.current = {
+          mode: "drag",
+          start: { ...live.current },
+          grab: { x: c.x - live.current.x, y: c.y - live.current.y },
+        };
+        return;
+      }
+      if (pointers.current.size === 0 && g) commit();
+      return;
+    }
+
+    const s = swipe.current;
+    swipe.current = null;
+    if (!editor || !s || s.id !== e.pointerId) return;
+    const dx = e.clientX - s.x;
+    const dy = e.clientY - s.y;
+    if (Math.abs(dx) > SWIPE_PX && Math.abs(dx) > Math.abs(dy) * 1.5) {
+      editor.onSwipe(dx < 0 ? 1 : -1); // swipe left = next filter, like Instagram
+    }
+  };
+
+  const filterName = FILTERS.find((f) => f.key === look.filter)?.label ?? "Normal";
+  const showSticker = look.sticker !== "none" || !track;
+  const handles = Boolean(editor && selected && showSticker);
+  const inv = 1 / (unit * t.scale);
 
   return (
-    <div className="relative mx-auto aspect-[9/16] h-[min(58vh,520px)] max-w-full select-none overflow-hidden rounded-[28px] bg-neutral-900 shadow-2xl ring-1 ring-white/10 md:h-[min(76vh,680px)]">
-      {imageUrl && !failed ? (
-        <motion.img
-          key={imageUrl}
-          src={imageUrl}
-          alt=""
-          initial={{ opacity: 0, scale: 1.05 }}
-          animate={{ opacity: 1, scale: 1 }}
-          transition={{ duration: 0.5 }}
-          onError={() => setFailedUrl(imageUrl)}
-          className="absolute inset-0 h-full w-full object-cover"
-          draggable={false}
-        />
+    <div
+      ref={frameRef}
+      onPointerDown={onDown}
+      onPointerMove={onMove}
+      onPointerUp={onUp}
+      onPointerCancel={onUp}
+      style={editor ? { touchAction: "pan-y" } : undefined}
+      className="immersive relative mx-auto aspect-[9/16] h-[min(56svh,520px)] max-w-full select-none overflow-hidden rounded-[22px] border-2 border-[var(--ink)] bg-neutral-900 text-white shadow-[6px_6px_0_var(--shadow-ink)] md:h-[min(74vh,660px)]"
+    >
+      {imageUrl ? (
+        <StoryImage key={imageUrl} src={imageUrl} filter={filterCss(look.filter)} />
       ) : (
-        <div className="ig-gradient absolute inset-0 opacity-40" />
+        <div className="absolute inset-0 bg-neutral-800" />
       )}
 
       <div className="fade-top pointer-events-none absolute inset-x-0 top-0 h-32" />
       <div className="fade-bottom pointer-events-none absolute inset-x-0 bottom-0 h-32" />
 
-      {/* Segmented progress bar */}
-      <div className="absolute inset-x-3 top-3 z-10 flex gap-1">
+      {/* Instagram-style segmented progress bars (transform-only animation) */}
+      <div className="pointer-events-none absolute inset-x-3 top-3 z-10 flex gap-1">
         {Array.from({ length: segments }).map((_, i) => (
           <div key={i} className="h-[3px] flex-1 overflow-hidden rounded-full bg-white/30">
             <div
-              className="h-full rounded-full bg-white"
+              className={`h-full origin-left rounded-full bg-white will-change-transform ${
+                i === activeIndex && progress > 0.02 ? "transition-transform duration-300 ease-linear" : ""
+              }`}
               style={{
-                width:
-                  i < activeIndex
-                    ? "100%"
-                    : i === activeIndex
-                    ? `${Math.min(1, progress) * 100}%`
-                    : "0%",
+                transform: `scaleX(${i < activeIndex ? 1 : i === activeIndex ? progress : 0})`,
               }}
             />
           </div>
@@ -106,9 +380,9 @@ export default function StoryCard({
       </div>
 
       {/* IG header */}
-      <div className="absolute inset-x-3 top-7 z-10 flex items-center justify-between text-white">
-        <div className="flex min-w-0 items-center gap-2">
-          <div className="ig-gradient rounded-full p-[2px]">
+      <div className="absolute inset-x-3 top-7 z-20 flex items-center justify-between">
+        <div className="pointer-events-none flex min-w-0 items-center gap-2">
+          <div className="story-ring">
             <div className="flex h-8 w-8 items-center justify-center rounded-full bg-neutral-900">
               <User size={16} />
             </div>
@@ -118,93 +392,182 @@ export default function StoryCard({
             <span className="font-normal text-white/70"> • {sublabel}</span>
           </p>
         </div>
-        <div className="flex shrink-0 items-center">
+        <div className="glass-float flex shrink-0 items-center rounded-full px-0.5">
           <button
             onClick={onTogglePlay}
             aria-label={playing ? "Pause" : "Play"}
-            className="rounded-full p-1.5 transition hover:bg-white/10"
+            className="rounded-full p-1.5 hover:bg-white/10"
           >
-            {playing ? <Pause size={18} /> : <Play size={18} />}
+            {playing ? <Pause size={17} /> : <Play size={17} />}
           </button>
           {onReplay && track && (
             <button
               onClick={onReplay}
               aria-label="Replay snippet"
-              className="rounded-full p-1.5 transition hover:bg-white/10"
+              className="rounded-full p-1.5 hover:bg-white/10"
             >
-              <RotateCcw size={17} />
+              <RotateCcw size={16} />
             </button>
           )}
-          <button
-            onClick={onToggleMute}
-            aria-label={muted ? "Unmute" : "Mute"}
-            className="rounded-full p-1.5 transition hover:bg-white/10"
-          >
-            {muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
-          </button>
-          <MoreHorizontal size={18} className="mx-1 opacity-80" />
-          <X size={20} className="opacity-80" />
+          <MoreHorizontal size={17} aria-hidden className="mx-1 opacity-80" />
+          <X size={19} aria-hidden className="mr-1 opacity-80" />
         </div>
       </div>
 
-      {/* Floating music sticker (the preset the story's author picked) */}
-      {(sticker !== "none" || !track) && (
+      {/* Snap guides (shown by paint() while dragging) */}
+      {editor && (
+        <>
+          <div
+            ref={guideX}
+            className="snap-guide pointer-events-none absolute inset-y-0 left-1/2 z-10 w-px -translate-x-1/2 opacity-0 transition-opacity duration-100"
+          />
+          <div
+            ref={guideY}
+            className="snap-guide pointer-events-none absolute inset-x-0 top-1/2 z-10 h-px -translate-y-1/2 opacity-0 transition-opacity duration-100"
+          />
+        </>
+      )}
+
+      {/* Music sticker: center point in %, rotated + scaled with the frame */}
+      {showSticker && (
         <div
-          className={`absolute inset-x-0 z-10 flex justify-center ${
-            track && (sticker === "vinyl" || sticker === "album")
-              ? "top-1/2 -translate-y-1/2"
-              : "top-[56%]"
-          }`}
+          ref={stickerRef}
+          className="pointer-events-none absolute z-10 will-change-transform"
+          style={
+            {
+              left: `${t.x}%`,
+              top: `${t.y}%`,
+              width: DESIGN_W,
+              transform: transformOf(t, unit),
+              "--inv": inv,
+            } as React.CSSProperties
+          }
         >
-          <motion.div
-            animate={
-              sticker === "vinyl"
-                ? { y: [0, -4, 0] }
-                : { y: [0, -5, 0], rotate: [-2, -1, -2] }
-            }
-            transition={{ duration: 4, repeat: Infinity, ease: "easeInOut" }}
-            className="flex w-full justify-center"
+          {/* Idle float only in playback; while editing the sticker holds still */}
+          <div
+            className={`flex w-full justify-center ${editor ? "" : "sticker-bob"}`}
+            style={{ animationPlayState: stickerLive ? "running" : "paused" }}
           >
-            <MusicSticker
-              track={track}
-              playing={playing}
-              elapsed={elapsed}
-              snippetSec={snippetSec}
-              variant={track ? sticker : "pill"}
-            />
-          </motion.div>
+            <div
+              data-gesture={editor ? "sticker" : undefined}
+              style={editor ? { touchAction: "none", pointerEvents: "auto" } : undefined}
+              className={`relative ${editor ? "cursor-move" : ""}`}
+            >
+              <div key={track ? look.sticker : "empty"} className="sticker-in">
+                <MusicSticker
+                  track={track}
+                  playing={stickerLive}
+                  elapsed={elapsed}
+                  snippetSec={snippetSec}
+                  variant={track ? look.sticker : "pill"}
+                />
+              </div>
+              {handles && <SelectionBox />}
+            </div>
+          </div>
         </div>
+      )}
+
+      {/* Filter name flashes in when you swipe */}
+      {editor && (
+        <AnimatePresence initial={false}>
+          <motion.div
+            key={look.filter}
+            initial={{ opacity: 0, scale: 0.92 }}
+            animate={{ opacity: [0, 1, 1, 0], scale: [0.92, 1, 1, 1] }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 1.3, times: [0, 0.15, 0.7, 1] }}
+            className="pointer-events-none absolute inset-x-0 top-[38%] z-20 flex justify-center"
+          >
+            <span className="glass-float rounded-full px-4 py-1.5 text-lg font-bold tracking-wide">
+              {filterName}
+            </span>
+          </motion.div>
+        </AnimatePresence>
       )}
 
       {overlay}
 
       {/* Fake IG reply bar */}
-      <div className="absolute inset-x-3 bottom-3 z-10 flex items-center gap-3 text-white">
-        <div className="flex-1 rounded-full border border-white/50 px-4 py-2 text-sm text-white/80">
-          Send message
+      <div className="pointer-events-none absolute inset-x-3 bottom-3 z-10 flex items-center gap-3">
+        <div className="glass-float flex-1 truncate rounded-full px-4 py-2 text-sm text-white/85">
+          {editor
+            ? selected
+              ? "Pinch or use the handles to resize & rotate"
+              : "Swipe for filters · tap the sticker to edit"
+            : "Send message"}
         </div>
-        <Heart size={22} />
-        <Send size={22} />
+        <Heart size={22} aria-hidden />
+        <Send size={22} aria-hidden />
       </div>
 
       {/* Autoplay-safe "Tap to Play" overlay */}
       {showTap && (
         <button
+          data-nopress
           onClick={onTap}
-          className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-black/40 text-white backdrop-blur-sm"
+          className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-black/40 backdrop-blur-sm"
         >
-          <span className="ig-gradient flex h-16 w-16 items-center justify-center rounded-full shadow-xl">
-            <Play size={28} fill="white" />
+          <span className="flex h-16 w-16 items-center justify-center rounded-full bg-white text-black">
+            <Play size={26} fill="currentColor" className="ml-0.5" aria-hidden />
           </span>
           <span className="text-sm font-semibold tracking-wide">Tap to Play</span>
         </button>
       )}
 
       {error && (
-        <div className="absolute inset-x-6 top-24 z-20 rounded-xl bg-red-500/80 px-3 py-2 text-center text-xs font-medium text-white">
+        <div className="absolute inset-x-6 top-24 z-30 rounded-xl bg-red-500/80 px-3 py-2 text-center text-xs font-medium backdrop-blur">
           {error}
         </div>
       )}
     </div>
   );
 }
+
+/** Canva-style box: 4 corner resize handles + a rotate handle. Sizes stay
+ *  constant on screen thanks to the --inv (1 / scale) variable. */
+function SelectionBox() {
+  const handle =
+    "absolute h-3.5 w-3.5 rounded-full border-2 border-white bg-pink-500 shadow-md [transform:translate(-50%,-50%)_scale(var(--inv))] before:absolute before:-inset-[15px] before:content-['']";
+  return (
+    <div
+      className="pointer-events-none absolute -inset-2 rounded-xl"
+      style={{
+        outline: "calc(1.5px * var(--inv)) solid rgba(255,255,255,0.9)",
+        boxShadow: "0 0 0 calc(3px * var(--inv)) rgba(0,0,0,0.15)",
+      }}
+    >
+      {[
+        ["0%", "0%", "nwse-resize"],
+        ["100%", "0%", "nesw-resize"],
+        ["0%", "100%", "nesw-resize"],
+        ["100%", "100%", "nwse-resize"],
+      ].map(([left, top, cursor]) => (
+        <span
+          key={`${left}${top}`}
+          data-gesture="resize"
+          className={`${handle} pointer-events-auto`}
+          style={{ left, top, cursor, touchAction: "none" }}
+        />
+      ))}
+      {/* Rotate handle on a short stem above the box */}
+      <span
+        className="absolute left-1/2 top-0 w-px bg-white/90"
+        style={{ height: "calc(22px * var(--inv))", transform: "translate(-50%, -100%)" }}
+      />
+      <span
+        data-gesture="rotate"
+        className="pointer-events-auto absolute left-1/2 flex h-6 w-6 cursor-grab items-center justify-center rounded-full border-2 border-white bg-neutral-900 shadow-md before:absolute before:-inset-[10px] before:content-['']"
+        style={{
+          top: "calc(-22px * var(--inv))",
+          transform: "translate(-50%, -100%) scale(var(--inv))",
+          touchAction: "none",
+        }}
+      >
+        <RotateCcw size={12} />
+      </span>
+    </div>
+  );
+}
+
+export default memo(StoryCard);

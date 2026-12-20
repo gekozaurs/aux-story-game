@@ -1,14 +1,15 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
 import { Crown, Heart, Loader2, RotateCcw } from "lucide-react";
-import type { Player, Rating, Room, Submission } from "@/types/game";
+import { lookOf, type Player, type Rating, type Room, type Submission } from "@/types/game";
 import { playAgain } from "@/lib/actions";
 import { computeResults, type Standing } from "@/lib/stats";
 import { initials } from "@/lib/utils";
 import StoryPlayer from "./StoryPlayer";
+import RoundWinners from "./RoundWinners";
 
 interface Props {
   room: Room;
@@ -32,10 +33,13 @@ function Avatar({ p, size = 28 }: { p: Player | undefined; size?: number }) {
 }
 
 const PODIUM_STYLE: Record<number, { height: string; color: string; delay: number }> = {
-  1: { height: "h-40", color: "from-yellow-300 to-amber-500", delay: 0.9 },
-  2: { height: "h-28", color: "from-slate-300 to-slate-500", delay: 0.5 },
-  3: { height: "h-20", color: "from-orange-300 to-orange-600", delay: 0.2 },
+  1: { height: "h-40", color: "bg-edge text-on-edge border-2 border-ink shadow-[4px_4px_0_var(--shadow-ink)]", delay: 0.9 },
+  2: { height: "h-28", color: "bg-surface text-white/80 border-2 border-ink", delay: 0.5 },
+  3: { height: "h-20", color: "bg-surface text-white/80 border-2 border-ink", delay: 0.2 },
 };
+
+/** Superlatives cascade in with shrinking gaps (a wave, not a metronome), all within ~250ms */
+const SUPERLATIVE_DELAY = [0, 0.06, 0.11, 0.15, 0.18, 0.21, 0.23];
 
 const ordinal = (n: number) => (n === 1 ? "1st" : n === 2 ? "2nd" : n === 3 ? "3rd" : `${n}th`);
 
@@ -47,6 +51,18 @@ export default function GameOver({ room, me, players, submissions, ratings, isHo
   const [busy, setBusy] = useState(false);
   const [sel, setSel] = useState(0);
   const current = stories[sel] ?? stories[0];
+  const playerRef = useRef<HTMLElement>(null);
+
+  // A tap on a round winner loads that story into the big player below
+  const watch = useCallback(
+    (id: string) => {
+      const i = stories.findIndex((s) => s.sub.id === id);
+      if (i < 0) return;
+      setSel(i);
+      playerRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    },
+    [stories]
+  );
 
   // Confetti burst on arrival
   useEffect(() => {
@@ -88,7 +104,7 @@ export default function GameOver({ room, me, players, submissions, ratings, isHo
   return (
     <div className="flex flex-col items-center gap-10">
       <div className="text-center">
-        <h2 className="ig-text text-4xl font-black">The big reveal</h2>
+        <h2 className="display display-skew print-shadow text-5xl sm:text-6xl">The big reveal</h2>
         <p className="mt-1 text-white/60">
           {champs.length > 1
             ? `${champs.map((c) => c.player.name).join(" & ")} share 1st place!`
@@ -130,7 +146,7 @@ export default function GameOver({ room, me, players, submissions, ratings, isHo
                 {group[0].hearts}
               </p>
               <div
-                className={`flex w-full items-start justify-center rounded-t-2xl bg-gradient-to-b ${st.color} ${st.height} pt-2 text-2xl font-black text-black/70`}
+                className={`flex w-full items-start justify-center rounded-t-xl ${st.color} ${st.height} pt-2 font-display text-3xl tabular-nums`}
               >
                 {place}
               </div>
@@ -157,10 +173,13 @@ export default function GameOver({ room, me, players, submissions, ratings, isHo
         ))}
       </ul>
 
+      {/* Highest-hearts story of each round */}
+      <RoundWinners stories={stories} onWatch={watch} />
+
       {/* Superlatives */}
       {superlatives.length > 0 && (
         <section className="w-full max-w-3xl">
-          <h3 className="mb-3 text-center text-sm font-semibold uppercase tracking-widest text-white/50">
+          <h3 className="mb-3 text-center display text-xl tracking-wide text-white">
             Superlatives
           </h3>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -169,7 +188,7 @@ export default function GameOver({ room, me, players, submissions, ratings, isHo
                 key={s.key}
                 initial={{ opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 1.2 + i * 0.15 }}
+                transition={{ delay: 1 + (SUPERLATIVE_DELAY[i] ?? 0.25), type: "spring", bounce: 0, duration: 0.45 }}
                 className="glass flex flex-col gap-2 rounded-2xl p-4"
               >
                 <div className="flex items-center gap-2">
@@ -195,7 +214,10 @@ export default function GameOver({ room, me, players, submissions, ratings, isHo
 
       {/* Every story with its full breakdown */}
       {current && (
-        <section className="grid w-full gap-6 md:grid-cols-[minmax(0,360px)_1fr]">
+        <section
+          ref={playerRef}
+          className="grid w-full scroll-mt-20 gap-6 md:grid-cols-[minmax(0,360px)_1fr]"
+        >
           <div className="flex flex-col items-center">
             <StoryPlayer
               imageUrl={current.sub.image_url}
@@ -209,16 +231,16 @@ export default function GameOver({ room, me, players, submissions, ratings, isHo
               snippetSec={room.settings.snippetSeconds}
               label={`${current.owner?.name ?? "Player"}'s Story`}
               sublabel={`Round ${current.sub.round}`}
-              sticker={current.sub.sticker}
+              look={lookOf(current.sub)}
               segments={stories.length}
               activeIndex={sel}
             />
           </div>
           <div className="flex min-w-0 flex-col gap-2">
-            <h3 className="text-sm font-semibold uppercase tracking-widest text-white/50">
+            <h3 className="display text-xl tracking-wide text-white">
               Every story, every heart
             </h3>
-            <ul className="no-scrollbar flex max-h-[70vh] flex-col gap-2 overflow-y-auto">
+            <ul className="no-scrollbar flex max-h-[70dvh] flex-col gap-2 overflow-y-auto overscroll-contain">
               {stories.map((s, i) => (
                 <li key={s.sub.id}>
                   <button
@@ -280,14 +302,14 @@ export default function GameOver({ room, me, players, submissions, ratings, isHo
           <button
             onClick={again}
             disabled={busy}
-            className="ig-gradient flex items-center justify-center gap-2 rounded-2xl py-4 text-base font-bold shadow-xl transition hover:brightness-110 disabled:opacity-60"
+            className="btn-primary flex items-center justify-center gap-2 rounded-2xl py-4 text-base font-semibold disabled:opacity-60"
           >
             {busy ? <Loader2 size={18} className="animate-spin" /> : <RotateCcw size={18} />}
             Play again
           </button>
         ) : (
           <p className="text-center text-sm text-white/50">
-            Waiting for the host to start another game...
+            Waiting for the host to start another game…
           </p>
         )}
         <Link href="/" className="text-center text-sm text-white/50 hover:text-white">

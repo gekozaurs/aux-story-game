@@ -54,6 +54,23 @@ export function parsePinterestBoard(raw: string): ParsedBoard | null {
   };
 }
 
+const PIN_THUMB = /^(https?:\/\/i\.pinimg\.com)\/(?:236x|474x|564x)\//i;
+
+/** i.pinimg.com thumbnail -> full-resolution original (other URLs unchanged) */
+export function hiResPin(url: string): string {
+  return url.replace(PIN_THUMB, "$1/originals/");
+}
+
+/**
+ * If an /originals/ pin fails to load (some originals are a different file type),
+ * the 736px version always exists. Returns null when there is nothing to fall back to.
+ */
+export function pinFallback(url: string): string | null {
+  return /i\.pinimg\.com\/originals\//i.test(url)
+    ? url.replace(/\/originals\//i, "/736x/")
+    : null;
+}
+
 /**
  * Boards that count right now: ticked, and added by someone who is still
  * in the room. When none are left the game falls back to the default images.

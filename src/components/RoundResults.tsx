@@ -3,7 +3,13 @@
 import { useState } from "react";
 import { motion } from "framer-motion";
 import { EyeOff, Loader2 } from "lucide-react";
-import type { Player, Room, RoomBoard, Submission } from "@/types/game";
+import {
+  lookOf,
+  type Player,
+  type Room,
+  type RoomBoard,
+  type Submission,
+} from "@/types/game";
 import { nextRound } from "@/lib/actions";
 import { initials } from "@/lib/utils";
 import StoryPlayer from "./StoryPlayer";
@@ -18,7 +24,14 @@ interface Props {
 }
 
 /** Between rounds: replay this round's stories. Hearts stay hidden until GAME_OVER. */
-export default function RoundResults({ room, me, players, submissions, boards, isHost }: Props) {
+export default function RoundResults({
+  room,
+  me,
+  players,
+  submissions,
+  boards,
+  isHost,
+}: Props) {
   const roundSubs = submissions.filter((s) => s.round === room.round);
   const ordered = [
     ...room.story_order
@@ -45,7 +58,7 @@ export default function RoundResults({ room, me, players, submissions, boards, i
     setBusy(true);
     setError(null);
     try {
-      await nextRound(room, boards, players);
+      await nextRound(room, { boards, players });
     } catch (e) {
       setError((e as Error).message);
       setBusy(false);
@@ -73,7 +86,7 @@ export default function RoundResults({ room, me, players, submissions, boards, i
                 ? "Anonymous Story"
                 : `${nameOf(current)}'s Story`
             }
-            sticker={current.sticker}
+            look={lookOf(current)}
             segments={ordered.length}
             activeIndex={sel}
           />
@@ -86,10 +99,10 @@ export default function RoundResults({ room, me, players, submissions, boards, i
 
       <div className="flex min-w-0 flex-col gap-5">
         <div>
-          <p className="text-xs uppercase tracking-widest text-white/50">
+          <p className="text-[13px] font-medium tabular-nums text-white/55">
             Round {room.round} of {room.settings.rounds}
           </p>
-          <h2 className="text-xl font-semibold">Round complete</h2>
+          <h2 className="display display-skew text-3xl">Round complete</h2>
         </div>
 
         <div className="glass flex items-center gap-3 rounded-2xl p-4 text-sm text-white/70">
@@ -141,13 +154,13 @@ export default function RoundResults({ room, me, players, submissions, boards, i
           <button
             onClick={next}
             disabled={busy}
-            className="ig-gradient flex items-center justify-center gap-2 rounded-2xl py-4 text-base font-bold shadow-xl transition hover:brightness-110 disabled:opacity-60"
+            className="btn-primary flex items-center justify-center gap-2 rounded-2xl py-4 text-base font-semibold disabled:opacity-60"
           >
             {busy && <Loader2 size={18} className="animate-spin" />}
             {last ? "Reveal the results" : "Next round"}
           </button>
         ) : (
-          <p className="text-center text-sm text-white/50">Waiting for the host...</p>
+          <p className="text-center text-sm text-white/50">Waiting for the host…</p>
         )}
       </div>
     </div>

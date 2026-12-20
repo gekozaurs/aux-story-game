@@ -1,11 +1,12 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import { Heart, Loader2, Lock, SkipForward } from "lucide-react";
-import type { Player, Rating, Room, Submission } from "@/types/game";
+import { lookOf, type Player, type Rating, type Room, type Submission } from "@/types/game";
 import { advanceStory, rateStory } from "@/lib/actions";
 import { useReactions } from "@/hooks/useReactions";
+import { toast } from "sonner";
 import StoryPlayer from "./StoryPlayer";
 import PlayerList from "./PlayerList";
 import HeartRating from "./HeartRating";
@@ -36,7 +37,32 @@ export default function Voting({ room, me, players, submissions, ratings, isHost
   );
   const idx = Math.min(room.current_story_index, Math.max(0, room.story_order.length - 1));
   const current = submissions.find((s) => s.id === room.story_order[idx]);
-  const { bursts, send } = useReactions(room.code, true);
+  const { layerRef, send } = useReactions(room.code, true);
+
+  // Warm the browser cache with the next story's photo so the switch is instant
+  const nextImage = submissions.find((s) => s.id === room.story_order[idx + 1])?.image_url;
+  useEffect(() => {
+    if (!nextImage) return;
+    const img = new Image();
+    img.decoding = "async";
+    img.src = nextImage;
+  }, [nextImage]);
+
+  // Stable props so the memoized player doesn't re-render on unrelated updates
+  const track = useMemo(
+    () =>
+      current
+        ? {
+            videoId: current.video_id,
+            title: current.title,
+            artist: current.artist,
+            thumbnail: current.thumbnail,
+          }
+        : null,
+    [current]
+  );
+  const look = useMemo(() => (current ? lookOf(current) : undefined), [current]);
+  const overlay = useMemo(() => <FloatingReactions layerRef={layerRef} />, [layerRef]);
 
   const isMine = current?.player_id === me.id;
   const author = players.find((p) => p.id === current?.player_id);
@@ -50,23 +76,22 @@ export default function Voting({ room, me, players, submissions, ratings, isHost
   const [pick, setPick] = useState<{ story: string; hearts: number } | null>(null);
   const pending = pick && pick.story === current?.id ? pick.hearts : null;
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
   const lockIn = async () => {
     if (!current || isMine || !pending) return;
     setBusy(true);
-    setError(null);
     try {
       await rateStory(room, current, me.id, pending);
+      toast.success(`Rating locked in · ${pending} ❤`, { id: "rating" });
     } catch (e) {
-      setError((e as Error).message);
+      toast.error((e as Error).message, { id: "rating" });
     } finally {
       setBusy(false);
     }
   };
 
   if (!current) {
-    return <p className="py-20 text-center text-white/60">Loading stories...</p>;
+    return <p className="py-20 text-center text-white/60">Loading stories…</p>;
   }
 
   const label = isMine
@@ -80,20 +105,15 @@ export default function Voting({ room, me, players, submissions, ratings, isHost
       <div className="flex flex-col items-center gap-3">
         <StoryPlayer
           imageUrl={current.image_url ?? room.image_url}
-          track={{
-            videoId: current.video_id,
-            title: current.title,
-            artist: current.artist,
-            thumbnail: current.thumbnail,
-          }}
+          track={track}
           startSec={current.start_sec}
           snippetSec={room.settings.snippetSeconds}
           label={label}
           sublabel={`Story ${idx + 1} of ${stories.length}`}
           segments={room.story_order.length}
           activeIndex={idx}
-          sticker={current.sticker}
-          overlay={<FloatingReactions bursts={bursts} />}
+          look={look}
+          overlay={overlay}
         />
         <div className="w-full max-w-[380px]">
           <ReactionBar onReact={send} />
@@ -102,10 +122,10 @@ export default function Voting({ room, me, players, submissions, ratings, isHost
 
       <div className="flex flex-col gap-4">
         <div>
-          <p className="text-xs uppercase tracking-widest text-white/50">
+          <p className="kicker tabular-nums text-white/55">
             Round {room.round} of {room.settings.rounds}
           </p>
-          <h2 className="text-xl font-semibold">
+          <h2 className="display display-skew text-3xl">
             Story {idx + 1} of {stories.length}
           </h2>
           <p className="text-sm text-white/50">
@@ -123,7 +143,7 @@ export default function Voting({ room, me, players, submissions, ratings, isHost
             <>
               <Heart className="text-pink-400" />
               <p className="text-lg font-bold">Your Story</p>
-              <p className="text-sm text-white/60">Waiting for friends to rate...</p>
+              <p className="text-sm text-white/60">Waiting for friends to rate…</p>
             </>
           ) : myRating ? (
             <>
@@ -147,7 +167,7 @@ export default function Voting({ room, me, players, submissions, ratings, isHost
               <button
                 onClick={lockIn}
                 disabled={!pending || busy}
-                className="ig-gradient flex w-full items-center justify-center gap-2 rounded-2xl py-3.5 text-base font-bold shadow-xl transition hover:brightness-110 disabled:opacity-40"
+                className="btn-primary flex w-full items-center justify-center gap-2 rounded-2xl py-3.5 text-base font-semibold disabled:opacity-40"
               >
                 {busy ? <Loader2 size={18} className="animate-spin" /> : <Lock size={18} />}
                 Lock rating
@@ -157,9 +177,6 @@ export default function Voting({ room, me, players, submissions, ratings, isHost
           <p className="text-xs text-white/40">Scores stay secret until the final reveal 🤫</p>
         </motion.div>
 
-        {error && (
-          <p className="rounded-xl bg-red-500/15 px-4 py-2 text-sm text-red-300">{error}</p>
-        )}
 
         <div>
           <div className="mb-2 flex items-center justify-between text-sm">

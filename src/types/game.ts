@@ -21,7 +21,96 @@ export const STICKER_PRESETS: { value: StickerPreset; label: string }[] = [
   { value: "none", label: "No sticker" },
 ];
 
-export const REACTIONS = ["🔥", "😭", "💀", "💯", "🥀"] as const;
+export type FilterKey =
+  | "normal"
+  | "clarendon"
+  | "golden"
+  | "vintage"
+  | "moody"
+  | "matte"
+  | "noir";
+
+/** Instagram-style photo filters, in swipe order */
+export const FILTERS: { key: FilterKey; label: string; css: string }[] = [
+  { key: "normal", label: "Normal", css: "none" },
+  { key: "clarendon", label: "Clarendon", css: "contrast(1.2) saturate(1.35)" },
+  { key: "golden", label: "Golden", css: "sepia(0.25) saturate(1.3) brightness(1.05)" },
+  { key: "vintage", label: "Vintage", css: "contrast(0.9) brightness(1.1) saturate(0.8) sepia(0.15)" },
+  { key: "moody", label: "Moody", css: "contrast(1.1) saturate(0.85) hue-rotate(-10deg) brightness(0.95)" },
+  { key: "matte", label: "Soft Matte", css: "brightness(1.06) contrast(0.88) saturate(0.92)" },
+  { key: "noir", label: "Noir", css: "grayscale(1) contrast(1.2)" },
+];
+
+export const filterCss = (k: FilterKey | null | undefined) =>
+  FILTERS.find((f) => f.key === k)?.css ?? "none";
+
+/** Freeform sticker size limits (pinch / corner handles) */
+export const STICKER_MIN_SCALE = 0.4;
+export const STICKER_MAX_SCALE = 2.2;
+
+/** How a story looks: sticker preset/position/size + photo filter */
+export interface StoryLook {
+  sticker: StickerPreset;
+  /** Sticker center in % of the frame; null = the preset's default spot */
+  x: number | null;
+  y: number | null;
+  scale: number;
+  /** Degrees, clockwise */
+  rotation: number;
+  filter: FilterKey;
+}
+
+export const DEFAULT_LOOK: StoryLook = {
+  sticker: "vinyl",
+  x: null,
+  y: null,
+  scale: 1,
+  rotation: 0,
+  filter: "normal",
+};
+
+/** Where a sticker sits when the player hasn't moved it */
+export function stickerHome(sticker: StickerPreset): { x: number; y: number } {
+  return sticker === "pill" ? { x: 50, y: 64 } : { x: 50, y: 50 };
+}
+
+export function lookOf(s: {
+  sticker: StickerPreset;
+  sticker_x: number | null;
+  sticker_y: number | null;
+  sticker_scale: number | null;
+  sticker_rotation: number | null;
+  filter: FilterKey | null;
+}): StoryLook {
+  return {
+    sticker: s.sticker,
+    x: s.sticker_x,
+    y: s.sticker_y,
+    scale: s.sticker_scale ?? 1,
+    rotation: s.sticker_rotation ?? 0,
+    filter: s.filter ?? "normal",
+  };
+}
+
+export interface ImageSources {
+  default: boolean;
+  boards: boolean;
+  custom: boolean;
+}
+
+export const DEFAULT_IMAGE_SOURCES: ImageSources = { default: true, boards: true, custom: true };
+
+export interface RoomImage {
+  id: string;
+  room_code: string;
+  added_by: string;
+  url: string;
+  kind: "url" | "upload";
+  storage_path: string | null;
+  created_at: string;
+}
+
+export const REACTIONS =["🔥", "😭", "💀", "💯", "🥀"] as const;
 export type Reaction = (typeof REACTIONS)[number];
 
 export const MAX_BOARDS = 5;
@@ -34,7 +123,8 @@ export interface RoomSettings {
   skips: number; // -1 unlimited, 0 disabled, 1..3
   snippetSeconds: 15 | 30;
   vibe: Vibe;
-  customPool: string[]; // host-pasted image URLs
+  /** Legacy host-pasted URL list. Replaced by room_images; no longer used. */
+  customPool: string[];
   anonymous: boolean; // hide who made each story until the final reveal
 }
 
@@ -71,6 +161,8 @@ export interface Room {
   used_images: string[];
   /** Why the game ended early (e.g. not enough players), if it did */
   ended_reason: string | null;
+  /** Which photo sources are pooled (kept across "Play again") */
+  image_sources: ImageSources;
 }
 
 export interface Player {
@@ -102,6 +194,11 @@ export interface Submission {
   image_url: string | null;
   submitted_at: string; // set by the database
   round_started_at: string | null; // set by the database
+  sticker_x: number | null;
+  sticker_y: number | null;
+  sticker_scale: number;
+  sticker_rotation: number;
+  filter: FilterKey;
 }
 
 export interface Rating {

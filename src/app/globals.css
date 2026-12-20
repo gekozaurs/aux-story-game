@@ -1,48 +1,296 @@
 @import "tailwindcss";
 
-:root {
+/* =====================================================================
+   Aux Stories game design system: two-ink screenprint
+   One palette, one type pair, one set of primitives for every screen
+   (title, lobby, submission, playback, game over, toasts).
+
+   --paper  page / the "unprinted" stock
+   --ink    the key plate: text, borders, hard shadows
+   --edge   the spot color: primary actions, hearts, highlights
+   --glow   the highlight plate: focus, the "lit" stage, wins
+   --spark  pure highlight for tiny accents on edge (sheen, sparks)
+   ===================================================================== */
+
+:root,
+:root[data-theme="dark"] {
   color-scheme: dark;
+  /* Deep oxblood vinyl */
+  --paper: #1d070b;
+  --bg: var(--paper);
+  --surface: #2a0b11;
+  --surface-2: #3a1219;
+  --ink: #fbeedd;
+  --line: rgba(251, 238, 221, 0.16);
+  --edge: #f2687c;
+  --on-edge: #1d070b;
+  --glow: #fff6c4;
+  --spark: #ffffff;
+  --focus: var(--glow);
+  --shadow-ink: #000000; /* hard shadows sit darker than the paper in dark mode */
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  /* Warm newsprint */
+  --paper: #ebe5d8;
+  --bg: var(--paper);
+  --surface: #f6f1e6;
+  --surface-2: #e2dbcc;
+  --ink: #151311;
+  --line: rgba(21, 19, 17, 0.16);
+  --edge: #e3402a;
+  --on-edge: #151311;
+  --glow: #fffaf0;
+  --spark: #fff7e6;
+  --focus: var(--edge);
+  --shadow-ink: var(--ink);
+}
+
+/* The UI is written with white/black + opacity (text-white/60, bg-white/10 ...).
+   Tailwind compiles those to var(--color-white) / var(--color-black), so they
+   print as ink-on-paper in both modes. Pinks are the spot color. */
+:root {
+  --color-white: var(--ink);
+  --color-black: var(--paper);
+  --color-pink-200: var(--edge);
+  --color-pink-300: var(--edge);
+  --color-pink-400: var(--edge);
+  --color-pink-500: var(--edge);
+}
+:root[data-theme="light"] {
+  /* Pale status text needs darker shades to stay readable on newsprint */
+  --color-emerald-300: #047857;
+  --color-emerald-400: #047857;
+  --color-red-200: #b91c1c;
+  --color-red-300: #b91c1c;
+  --color-amber-200: #92400e;
+  --color-yellow-300: #a16207;
+}
+
+/* Immersive areas (the 9:16 story, controls over photos) and solid colored
+   surfaces keep real white/black whatever the theme. */
+.immersive,
+.on-color {
+  --color-white: #ffffff;
+  --color-black: #000000;
+  --color-emerald-300: oklch(84.5% 0.143 164.978);
+  --color-emerald-400: oklch(76.5% 0.177 163.223);
+  --color-red-200: oklch(88.5% 0.062 18.334);
+  --color-red-300: oklch(80.8% 0.114 19.571);
+  --color-amber-200: oklch(92.4% 0.12 95.746);
+  --color-yellow-300: oklch(90.5% 0.182 98.111);
+}
+
+/* Semantic utilities (bg-surface, border-line, text-edge, font-display ...)
+   and one radius scale for every card, chip and button. */
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-paper: var(--paper);
+  --color-edge: var(--edge);
+  --color-on-edge: var(--on-edge);
+  --color-glow: var(--glow);
+  --font-sans: var(--font-archivo), Archivo, "Helvetica Neue", Arial, sans-serif;
+  --font-display: var(--font-anton), Anton, Impact, "Arial Narrow Bold", sans-serif;
+}
+@theme {
+  --radius-xl: 12px;
+  --radius-2xl: 14px;
+  --radius-3xl: 18px;
 }
 
 html,
 body {
   min-height: 100%;
-  background: #0a0a0c;
-  color: #f5f5f7;
+  background: var(--bg);
+  color: var(--ink);
   -webkit-tap-highlight-color: transparent;
 }
-
-body {
-  background-image:
-    radial-gradient(60rem 40rem at 10% -10%, rgba(221, 42, 123, 0.14), transparent 60%),
-    radial-gradient(50rem 40rem at 100% 0%, rgba(81, 91, 212, 0.14), transparent 60%),
-    radial-gradient(40rem 30rem at 50% 110%, rgba(245, 133, 41, 0.08), transparent 60%);
-  background-attachment: fixed;
+html {
+  -webkit-text-size-adjust: 100%; /* no font inflation in landscape */
 }
 
+/* Mobile-native baseline: no 300ms double-tap wait on controls, and a
+   long-press on a button doesn't select its label. */
+button,
+a,
+label,
+[role="button"] {
+  touch-action: manipulation;
+}
+button,
+[role="button"] {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Halftone dot screen in the page corners: painted once on a fixed layer,
+   never repainted on scroll. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: radial-gradient(circle, var(--ink) 0 1px, transparent 1.6px);
+  background-size: 9px 9px;
+  opacity: 0.09;
+  -webkit-mask-image: radial-gradient(ellipse at 100% 100%, #000 0%, transparent 48%),
+    radial-gradient(ellipse at 0% 0%, #000 0%, transparent 34%);
+  mask-image: radial-gradient(ellipse at 100% 100%, #000 0%, transparent 48%),
+    radial-gradient(ellipse at 0% 0%, #000 0%, transparent 34%);
+}
+
+/* ---------------------------------------------------------------------
+   Game primitives
+   --------------------------------------------------------------------- */
+
+/* Card: flat stock, ink border, hard offset shadow (no blur anywhere). */
 .glass {
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+  background: var(--surface);
+  border: 2px solid var(--ink);
+  box-shadow: 4px 4px 0 var(--shadow-ink);
+}
+/* Small things (chips, inputs, timers) get the border without the slab */
+.chip {
+  background: var(--surface);
+  border: 2px solid var(--ink);
 }
 
+/* Over photos only (stickers, story controls): the one place glass stays,
+   because there's no paper behind it. Never stacked. */
 .glass-strong {
   background: rgba(255, 255, 255, 0.16);
   border: 1px solid rgba(255, 255, 255, 0.28);
   backdrop-filter: blur(22px) saturate(160%);
   -webkit-backdrop-filter: blur(22px) saturate(160%);
 }
-
-.ig-gradient {
-  background-image: linear-gradient(45deg, #f58529, #dd2a7b 40%, #8134af 70%, #515bd4);
+.glass-float {
+  background: rgba(10, 10, 14, 0.38);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(14px) saturate(150%);
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
 }
 
-.ig-text {
-  background-image: linear-gradient(45deg, #f58529, #dd2a7b 45%, #8134af 75%, #515bd4);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+/* Sticky bars (header, mobile start bar): solid paper with an ink rule */
+.glass-bar {
+  background: var(--paper);
+  border-color: var(--ink);
+  border-width: 0;
+}
+.glass-bar.border-b {
+  border-bottom-width: 2px;
+}
+.glass-bar.border-t {
+  border-top-width: 2px;
+}
+
+/* Primary action: arcade key. Spot-color face, ink border, hard "depth";
+   pressing sinks the face onto it. Only transform animates. */
+.btn-primary {
+  position: relative;
+  background: var(--edge);
+  color: var(--on-edge);
+  border: 2px solid var(--ink);
+  box-shadow: 0 4px 0 var(--shadow-ink);
+  font-family: var(--font-display);
+  font-weight: 400;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  transition: transform 120ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 160ms ease;
+}
+.btn-primary:active:not(:disabled) {
+  transform: translateY(4px);
+  box-shadow: 0 0 0 var(--shadow-ink);
+  transition-duration: 40ms;
+}
+.btn-primary:disabled {
+  opacity: 0.5;
+  box-shadow: 0 2px 0 var(--shadow-ink);
+}
+@media (hover: hover) and (pointer: fine) {
+  .btn-primary:hover:not(:disabled) {
+    transform: translateY(-2px) skewX(-3deg);
+    box-shadow: 0 6px 0 var(--shadow-ink);
+  }
+  .btn-primary:active:not(:disabled) {
+    transform: translateY(4px);
+  }
+}
+
+/* Display type: Anton, skewed like the title screen */
+.display {
+  font-family: var(--font-display);
+  font-weight: 400;
+  text-transform: uppercase;
+  letter-spacing: 0.01em;
+  line-height: 0.92;
+}
+.display-skew {
+  display: inline-block;
+  transform: skewX(-7deg);
+}
+/* Two-ink offset print on big headings */
+.print-shadow {
+  text-shadow: 0.04em 0.04em 0 var(--edge);
+}
+
+/* Stamped badge: skewed spot-color label */
+.stamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  padding: 0.2em 0.6em 0.18em;
+  border: 2px solid var(--ink);
+  border-radius: 6px;
+  background: var(--edge);
+  color: var(--on-edge);
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  line-height: 1;
+  transform: skewX(-8deg) rotate(-2deg);
+}
+.stamp-ink {
+  background: var(--ink);
+  color: var(--paper);
+}
+.stamp-glow {
+  background: var(--glow);
+  color: #1d070b;
+}
+
+/* Kicker / metadata label */
+.kicker {
+  font-weight: 800;
+  font-size: 11px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+/* Halftone dot accent for any card corner */
+.halftone {
+  background-image: radial-gradient(circle, currentColor 0 1px, transparent 1.6px);
+  background-size: 8px 8px;
+}
+
+/* Player avatar ring: solid spot color (active) or ink hairline (left) */
+.story-ring {
+  padding: 2px;
+  border-radius: 9999px;
+  background: var(--edge);
+  box-shadow: 0 0 0 2px var(--ink);
+}
+.story-ring-off {
+  padding: 2px;
+  border-radius: 9999px;
+  background: var(--line);
 }
 
 .fade-top {
@@ -68,6 +316,122 @@ body {
   }
 }
 
+/* Floating emoji reactions (animated by useReactions with WAAPI) */
+.reaction-particle {
+  position: absolute;
+  bottom: 72px;
+  translate: -50% 0;
+  font-size: 2.25rem;
+  line-height: 1;
+  opacity: 0;
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+
+/* Error notices inside panels */
+.toast {
+  background: rgba(239, 68, 68, 0.12);
+  border: 1px solid rgba(239, 68, 68, 0.25);
+}
+
+/* Instagram-style sticker snap guides */
+.snap-guide {
+  background: #facc15;
+}
+
+/* Skeleton loaders: the shimmer moves with transform (GPU), not background-position */
+.skeleton {
+  position: relative;
+  overflow: hidden;
+  background: var(--surface-2);
+}
+.skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, color-mix(in oklab, var(--ink) 7%, transparent), transparent);
+  animation: shimmer 1.4s ease-in-out infinite;
+}
+@keyframes shimmer {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+/* Volume slider (Apple-style pill track) */
+.vol-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 9999px;
+  background: linear-gradient(
+    to right,
+    #fff 0 var(--val, 50%),
+    rgba(255, 255, 255, 0.28) var(--val, 50%) 100%
+  );
+  cursor: pointer;
+}
+.vol-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+  transition: transform 120ms ease;
+}
+.vol-range:active::-webkit-slider-thumb {
+  transform: scale(1.25);
+}
+.vol-range::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: 0;
+  border-radius: 9999px;
+  background: #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+}
+
+@layer base {
+  /* Tactile press feedback on every button (opt out with data-nopress).
+     In the base layer so Tailwind utilities on a button still win. */
+  button {
+    transition-property: transform, background-color, color, opacity, box-shadow, filter;
+    transition-duration: 160ms;
+    transition-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  button:not(:disabled):not([data-nopress]):active {
+    transform: scale(0.96);
+  }
+  /* Crisp keyboard focus, no ring on mouse/touch */
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+}
+
+/* Music sticker: slow idle float during playback (CSS, off the main thread) */
+.sticker-bob {
+  animation: sticker-bob 4s ease-in-out infinite;
+}
+@keyframes sticker-bob {
+  50% {
+    transform: translateY(-4px);
+  }
+}
+/* Switching sticker preset: quick settle-in (one-shot, never touched by a gesture:
+   the drag transform lives on an outer element) */
+.sticker-in {
+  animation: sticker-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes sticker-in {
+  from {
+    opacity: 0.4;
+    transform: scale(0.96);
+  }
+}
+
 .vinyl-spin {
   animation: vinyl-spin 3.2s linear infinite;
 }
@@ -83,4 +447,405 @@ body {
 }
 .no-scrollbar {
   scrollbar-width: none;
+}
+
+/* Motion runs for everyone by design (product decision): there are no
+   prefers-reduced-motion overrides in this app. */
+
+
+/* =====================================================================
+   Title screen (home): two-ink screenprint, Anton + Archivo
+   ===================================================================== */
+.game-screen {
+  --g-paper: var(--paper);
+  --g-ink: var(--ink);
+  --g-accent: var(--edge);
+  --g-edge: var(--shadow-ink);
+  --g-muted: color-mix(in oklab, var(--g-ink) 64%, transparent);
+  background: var(--g-paper);
+  color: var(--g-ink);
+  font-family: var(--font-archivo), Archivo, "Helvetica Neue", Arial, sans-serif;
+}
+/* The title gate never flashes for someone who already saw it this session */
+:root[data-intro="seen"] .intro-gate {
+  display: none;
+}
+
+.game-halftone {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: radial-gradient(circle, var(--g-ink) 0 1.1px, transparent 1.7px);
+  background-size: 9px 9px;
+  opacity: 0.11;
+  -webkit-mask-image: radial-gradient(ellipse at 88% 88%, #000 0%, transparent 62%);
+  mask-image: radial-gradient(ellipse at 88% 88%, #000 0%, transparent 62%);
+}
+
+/* Big record in the corner. Layers, outer to inner, each owning one transform:
+   .game-record (position) > .game-record-deck (parallax + tilt, rAF)
+   > .game-record-disc (rotation, rAF; scratchable). The sheen never rotates. */
+.game-record {
+  position: absolute;
+  right: -20vmin;
+  bottom: -20vmin;
+  width: min(78vmin, 640px);
+  aspect-ratio: 1;
+  perspective: 1400px;
+  pointer-events: none;
+}
+.game-record-deck {
+  position: absolute;
+  inset: 0;
+  will-change: transform;
+}
+.game-record-disc {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: repeating-radial-gradient(circle at 50% 50%, #121110 0 2px, #1d1b19 2px 4px);
+  box-shadow: inset 0 0 0 2px #000, 8px 8px 0 var(--shadow-ink);
+  pointer-events: auto;
+  cursor: grab;
+  touch-action: none; /* the finger scratches, the page doesn't pan */
+  will-change: transform;
+}
+.game-record-disc[data-scratching] {
+  cursor: grabbing;
+}
+.game-record-label {
+  position: absolute;
+  inset: 33%;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 2px solid #000;
+  background: var(--g-accent);
+  color: var(--on-edge);
+  font-family: var(--font-anton), Anton, Impact, sans-serif;
+  font-size: clamp(14px, 3vmin, 26px);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  line-height: 0.9;
+  text-align: center;
+}
+.game-record-label::after {
+  content: "";
+  position: absolute;
+  width: 7%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--g-paper);
+}
+.game-record-sheen {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  pointer-events: none;
+  background: conic-gradient(from 30deg, transparent 0 40deg, rgba(255, 255, 255, 0.1) 60deg, transparent 80deg 220deg, rgba(255, 255, 255, 0.07) 240deg, transparent 260deg);
+}
+.game-record-hint {
+  position: absolute;
+  top: 4%;
+  left: 2%;
+  display: none;
+  padding: 4px 10px 3px;
+  border: 2px solid var(--g-ink);
+  border-radius: 6px;
+  background: var(--glow);
+  color: #1d070b;
+  font-family: var(--font-anton), Anton, Impact, sans-serif;
+  font-size: 14px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  transform: rotate(-10deg) skewX(-6deg);
+}
+@media (hover: hover) and (pointer: fine) {
+  .game-record-hint {
+    display: block;
+  }
+}
+
+/* Ambient equalizer behind the title, locked to TITLE_BPM. Sharp attack on
+   the beat, slow decay: it reads as a kick drum, not a wobble. scaleY only. */
+.title-eq {
+  position: absolute;
+  inset: auto -4% 6% -2%;
+  height: 78%;
+  display: flex;
+  align-items: flex-end;
+  gap: 1.1%;
+  pointer-events: none;
+  color: var(--g-accent);
+  opacity: 0.2;
+  z-index: -1;
+}
+.title-eq > span {
+  flex: 1;
+  height: var(--h);
+  background: currentColor;
+  border-radius: 2px 2px 0 0;
+  transform-origin: bottom;
+  transform: scaleY(var(--lo));
+  animation: eq-kick calc(var(--beat) * var(--beats)) cubic-bezier(0.2, 0.7, 0.3, 1) infinite;
+  animation-delay: calc(var(--beat) * var(--d) * -1);
+  will-change: transform;
+}
+@keyframes eq-kick {
+  0% {
+    transform: scaleY(1);
+  }
+  100% {
+    transform: scaleY(var(--lo));
+  }
+}
+/* The whole title block kicks very slightly on the beat */
+.title-kick {
+  animation: title-kick var(--beat) cubic-bezier(0.2, 0.7, 0.3, 1) infinite;
+}
+@keyframes title-kick {
+  0% {
+    transform: scale(1.012);
+  }
+  35%,
+  100% {
+    transform: scale(1);
+  }
+}
+
+/* Staggered entrance. On a first visit it starts when the preloader's ink
+   flood lifts (data-entered); returning visitors (intro seen) get it on load. */
+.rise {
+  opacity: 0;
+}
+[data-entered="true"] .rise,
+:root[data-intro="seen"] .rise {
+  animation: rise 700ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: calc(var(--i, 0) * 70ms + var(--rise-base, 0ms));
+}
+[data-entered="true"] {
+  --rise-base: 260ms; /* let the flood clear the title first */
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(22px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Leaving for a room: content drops away, a spot-color wipe covers the screen */
+.game-content {
+  transition: opacity 200ms ease, transform 260ms cubic-bezier(0.4, 0, 1, 1);
+}
+[data-leaving="true"] .game-content {
+  opacity: 0;
+  transform: translateY(-14px);
+}
+.game-wipe {
+  position: fixed;
+  inset: -10vh 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  background: var(--g-accent);
+  color: var(--on-edge);
+  transform: translateY(110%) skewY(-6deg);
+  transition: transform 420ms cubic-bezier(0.7, 0, 0.2, 1);
+  pointer-events: none;
+}
+[data-leaving="true"] .game-wipe {
+  transform: none;
+}
+.game-wipe span {
+  font-family: var(--font-anton), Anton, Impact, sans-serif;
+  font-size: clamp(40px, 9vw, 96px);
+  text-transform: uppercase;
+  transform: skewX(-7deg);
+  opacity: 0;
+  transition: opacity 160ms ease 260ms;
+}
+[data-leaving="true"] .game-wipe span {
+  opacity: 1;
+}
+
+/* Arriving in the room after the wipe. Opacity only, no fill: a transform
+   here would make <main> the containing block for the lobby's fixed start
+   bar and QR sheet. */
+.screen-in {
+  animation: screen-in 320ms ease-out;
+}
+@keyframes screen-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.game-title {
+  font-family: var(--font-anton), Anton, Impact, "Arial Narrow Bold", sans-serif;
+  font-weight: 400;
+  text-transform: uppercase;
+  line-height: 0.84;
+  letter-spacing: 0.005em;
+  font-size: clamp(76px, 19vw, 176px);
+  transform: skewX(-7deg) rotate(-3deg);
+  transform-origin: left bottom;
+  text-shadow: 0.035em 0.035em 0 var(--g-accent), 0.07em 0.07em 0 var(--g-edge);
+}
+.game-kicker {
+  font-weight: 800;
+  font-size: 12px;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+}
+
+/* Arcade keys. Three transforms compose without fighting:
+   `translate` = magnetic pull (JS), `transform` = hover lift / press sink (CSS).
+   Pressing collapses the hard shadow: the face lands on its own depth. */
+.arcade-btn {
+  font-family: var(--font-anton), Anton, Impact, sans-serif;
+  font-weight: 400;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  border: 2px solid var(--g-ink);
+  border-radius: 14px;
+  box-shadow: 0 5px 0 var(--g-ink);
+  transition:
+    transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    translate 380ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    box-shadow 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.arcade-btn:active:not(:disabled) {
+  transform: translateY(5px);
+  box-shadow: 0 0 0 var(--g-ink);
+  transition-duration: 40ms, 380ms, 40ms;
+}
+.arcade-btn:disabled {
+  opacity: 0.55;
+}
+.arcade-primary {
+  background: var(--g-accent);
+  color: var(--on-edge);
+}
+.arcade-secondary {
+  background: var(--g-paper);
+  color: var(--g-ink);
+}
+@media (hover: hover) and (pointer: fine) {
+  .arcade-btn:hover:not(:disabled) {
+    transform: translateY(-3px) skewX(-4deg) scale(1.015);
+    box-shadow: 0 8px 0 var(--g-ink);
+  }
+  .arcade-btn:hover:active:not(:disabled) {
+    transform: translateY(5px);
+    box-shadow: 0 0 0 var(--g-ink);
+  }
+}
+/* Round arcade key (theme toggle on the title screen) */
+.arcade-round {
+  width: 44px;
+  height: 44px;
+  border: 2px solid var(--g-ink);
+  background: var(--g-paper);
+  color: var(--g-ink);
+  box-shadow: 0 3px 0 var(--g-ink);
+  transition: transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.arcade-round:active {
+  transform: translateY(3px);
+  box-shadow: 0 0 0 var(--g-ink);
+  transition-duration: 40ms;
+}
+@media (hover: hover) and (pointer: fine) {
+  .arcade-round:hover {
+    transform: translateY(-2px) rotate(-8deg);
+    box-shadow: 0 5px 0 var(--g-ink);
+  }
+}
+.magnetic {
+  transition: translate 380ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.game-input {
+  width: 100%;
+  border: 2px solid var(--g-ink);
+  border-radius: 12px;
+  background: var(--g-paper);
+  color: var(--g-ink);
+  font-size: 16px; /* no iOS zoom */
+  font-weight: 600;
+  outline: none;
+}
+.game-input::placeholder {
+  color: var(--g-muted);
+}
+.game-input:focus-visible {
+  outline: 3px solid var(--g-accent);
+  outline-offset: 2px;
+}
+
+/* Room code: one transparent input over printed slots */
+.code-input {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  font-size: 16px; /* no iOS zoom */
+  cursor: text;
+}
+.code-slot {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 62px;
+  border: 2px solid var(--g-ink);
+  border-radius: 12px;
+  background: var(--g-paper);
+  color: var(--g-ink);
+  font-family: var(--font-anton), Anton, Impact, sans-serif;
+  font-size: 34px;
+  line-height: 1;
+  box-shadow: 0 4px 0 var(--g-ink);
+}
+.code-slot[data-filled] {
+  background: var(--g-accent);
+  color: var(--on-edge);
+}
+.code-input:focus-visible + div .code-slot[data-caret] {
+  outline: 3px solid var(--g-accent);
+  outline-offset: 2px;
+}
+.code-slot[data-bar]::after {
+  content: "";
+  position: absolute;
+  bottom: 12px;
+  width: 40%;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--g-ink);
+  animation: vhp-blink-alt 1s steps(2, start) infinite;
+}
+.code-char {
+  font-weight: 400;
+  animation: char-pop 300ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+@keyframes char-pop {
+  from {
+    transform: translateY(10px) scale(0.6) rotate(-8deg);
+    opacity: 0;
+  }
+}
+
+.game-blink {
+  animation: vhp-blink-alt 1s steps(2, start) infinite;
+}
+@keyframes vhp-blink-alt {
+  to {
+    opacity: 0.2;
+  }
 }

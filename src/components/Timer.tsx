@@ -21,7 +21,7 @@ export default function Timer({ endsAt }: { endsAt: string | null }) {
   return (
     <div
       className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-semibold tabular-nums ${
-        urgent ? "bg-red-500/20 text-red-300" : "glass text-white/80"
+        urgent ? "bg-red-500/20 text-red-300" : "chip text-white/80"
       }`}
     >
       <Clock size={14} />

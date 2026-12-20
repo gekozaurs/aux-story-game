@@ -29,5 +29,5 @@ const seeds = [
   "cinemalobby", "tealdusk", "pastelwall", "nightmarket", "oldtown",
 ];
 export const MOCK_IMAGES: string[] = seeds.map(
-  (s) => `https://picsum.photos/seed/${s}/720/1280`
+  (s) => `https://picsum.photos/seed/${s}/1080/1920`
 );

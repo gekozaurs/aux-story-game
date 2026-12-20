@@ -1,52 +1,45 @@
 "use client";
 
-import { AnimatePresence, motion } from "framer-motion";
+import { memo } from "react";
 import { REACTIONS, type Reaction } from "@/types/game";
-import type { Burst } from "@/hooks/useReactions";
 
-/** Emoji drifting up over the story. Put inside the story frame. */
-export function FloatingReactions({ bursts }: { bursts: Burst[] }) {
+/**
+ * Layer the floating emoji are drawn into (by useReactions, imperatively).
+ * Put inside the story frame. It never re-renders.
+ */
+export const FloatingReactions = memo(function FloatingReactions({
+  layerRef,
+}: {
+  layerRef: React.RefObject<HTMLDivElement | null>;
+}) {
   return (
-    <div className="pointer-events-none absolute inset-0 z-30 overflow-hidden">
-      <AnimatePresence>
-        {bursts.map((b) => (
-          <motion.span
-            key={b.id}
-            initial={{ y: 0, x: 0, opacity: 0, scale: 0.6 }}
-            animate={{
-              y: -420,
-              x: b.drift,
-              opacity: [0, 1, 1, 0],
-              scale: [0.6, 1.25, 1, 0.9],
-            }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 2.5, ease: "easeOut" }}
-            className="absolute bottom-16 text-4xl drop-shadow-lg"
-            style={{ left: `${b.x * 100}%` }}
-          >
-            {b.emoji}
-          </motion.span>
-        ))}
-      </AnimatePresence>
-    </div>
+    <div
+      ref={layerRef}
+      aria-hidden
+      className="pointer-events-none absolute inset-0 z-30 overflow-hidden [contain:strict]"
+    />
   );
-}
+});
 
-/** The tap-to-react bar */
-export function ReactionBar({ onReact }: { onReact: (e: Reaction) => void }) {
+/** The tap-to-react bar. Press feedback is pure CSS (:active), so taps never wait. */
+export const ReactionBar = memo(function ReactionBar({
+  onReact,
+}: {
+  onReact: (e: Reaction) => void;
+}) {
   return (
-    <div className="glass flex items-center justify-around gap-1 rounded-full px-2 py-1.5">
+    <div className="flex items-center justify-around gap-1 rounded-full border border-line bg-surface px-2 py-1">
       {REACTIONS.map((e) => (
-        <motion.button
+        <button
           key={e}
-          whileTap={{ scale: 1.4 }}
+          data-nopress
           onClick={() => onReact(e)}
           aria-label={`React ${e}`}
-          className="rounded-full px-2 py-1 text-2xl transition hover:bg-white/10"
+          className="flex h-11 w-11 items-center justify-center rounded-full text-2xl transition-transform duration-150 ease-out hover:bg-white/[0.06] active:scale-[1.3] active:duration-75"
         >
           {e}
-        </motion.button>
+        </button>
       ))}
     </div>
   );
-}
+});

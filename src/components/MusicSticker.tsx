@@ -35,9 +35,10 @@ function Progress({ elapsed, snippetSec, dark }: { elapsed: number; snippetSec: 
   return (
     <div className="mt-1.5 flex items-center gap-2">
       <div className={`h-[3px] flex-1 overflow-hidden rounded-full ${dark ? "bg-black/15" : "bg-white/30"}`}>
+        {/* scaleX, not width: composited, no layout per tick */}
         <div
-          className={`h-full rounded-full transition-[width] duration-200 ease-linear ${dark ? "bg-black" : "bg-white"}`}
-          style={{ width: `${pct}%` }}
+          className={`h-full origin-left rounded-full transition-transform duration-200 ease-linear ${dark ? "bg-black" : "bg-white"}`}
+          style={{ transform: `scaleX(${pct / 100})` }}
         />
       </div>
       <span className={`text-[10px] tabular-nums ${dark ? "text-black/60" : "text-white/80"}`}>
@@ -54,7 +55,7 @@ function Vinyl({ track, playing }: Props & { track: NonNullable<Props["track"]> 
   return (
     <div className="flex flex-col items-center gap-2">
       <div
-        className="vinyl-spin relative h-36 w-36 rounded-full shadow-2xl ring-1 ring-white/10"
+        className="vinyl-spin relative h-36 w-36 rounded-full shadow-lg ring-1 ring-white/10"
         style={{
           animationPlayState: playing ? "running" : "paused",
           background:
@@ -76,7 +77,7 @@ function Vinyl({ track, playing }: Props & { track: NonNullable<Props["track"]> 
         />
         <span className="absolute left-1/2 top-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-neutral-200" />
       </div>
-      <div className="glass-strong max-w-[78%] rounded-full px-3.5 py-1.5 text-center text-white shadow-lg">
+      <div className="glass-strong max-w-[257px] rounded-full px-3.5 py-1.5 text-center text-white shadow-lg">
         <p className="truncate text-[12px] font-bold leading-tight">{track.title}</p>
         <p className="truncate text-[10px] leading-tight text-white/80">{track.artist}</p>
       </div>
@@ -87,7 +88,7 @@ function Vinyl({ track, playing }: Props & { track: NonNullable<Props["track"]> 
 /** Big square cover + bold white title card */
 function AlbumCard({ track, playing, elapsed, snippetSec }: Props & { track: NonNullable<Props["track"]> }) {
   return (
-    <div className="w-[62%] overflow-hidden rounded-2xl bg-white text-black shadow-2xl">
+    <div className="w-[205px] overflow-hidden rounded-2xl bg-white text-black shadow-lg">
       <img src={track.thumbnail} alt="" draggable={false} className="aspect-square w-full object-cover" />
       <div className="px-3 pb-3 pt-2">
         <div className="flex items-center gap-2">
@@ -106,7 +107,7 @@ function AlbumCard({ track, playing, elapsed, snippetSec }: Props & { track: Non
 /** Compact frosted-glass bar */
 function Pill({ track, playing }: Props & { track: NonNullable<Props["track"]> }) {
   return (
-    <div className="glass-strong flex max-w-[80%] items-center gap-2 rounded-full py-1.5 pl-1.5 pr-3.5 text-white shadow-xl">
+    <div className="glass-strong flex max-w-[264px] items-center gap-2 rounded-full py-1.5 pl-1.5 pr-3.5 text-white shadow-md">
       <img src={track.thumbnail} alt="" draggable={false} className="h-7 w-7 shrink-0 rounded-full object-cover" />
       <p className="min-w-0 truncate text-[12px] font-semibold">
         {track.title}
@@ -125,11 +126,11 @@ export default function MusicSticker(props: Props) {
 
   if (!track) {
     return (
-      <div className="glass-strong flex w-[86%] items-center gap-3 rounded-2xl p-3 text-white shadow-xl">
+      <div className="glass-strong flex w-[284px] items-center gap-3 rounded-2xl p-3 text-white shadow-md">
         <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-white/20">
           <Music2 size={20} />
         </div>
-        <div className="text-sm font-semibold">Pick a song...</div>
+        <div className="text-sm font-semibold">Pick a song…</div>
       </div>
     );
   }

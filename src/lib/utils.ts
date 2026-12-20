@@ -27,7 +27,11 @@ export function randomColor() {
 }
 
 export function initials(name: string) {
-  return name.trim().slice(0, 2).toUpperCase() || "?";
+  const chars = Array.from(
+    new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(name.trim()),
+    (g) => g.segment
+  );
+  return chars.slice(0, 2).join("").toUpperCase() || "?";
 }
 
 function hash(str: string) {

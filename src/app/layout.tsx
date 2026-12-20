@@ -1,8 +1,8 @@
 import type { Metadata, Viewport } from "next";
-import { Inter } from "next/font/google";
+import Providers from "@/components/Providers";
+import { THEME_SCRIPT } from "@/lib/themeScript";
+import { anton, archivo } from "@/lib/fonts";
 import "./globals.css";
-
-const inter = Inter({ subsets: ["latin"] });
 
 export const metadata: Metadata = {
   title: "Aux Stories",
@@ -10,9 +10,15 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#0a0a0c",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#ebe5d8" },
+    { media: "(prefers-color-scheme: dark)", color: "#1d070b" },
+  ],
   width: "device-width",
   initialScale: 1,
+  viewportFit: "cover",
+  // The on-screen keyboard shrinks the layout (Android), so 100dvh UI stays visible
+  interactiveWidget: "resizes-content",
 };
 
 export default function RootLayout({
@@ -21,8 +27,14 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en">
-      <body className={`${inter.className} antialiased`}>{children}</body>
+    // data-theme is set by THEME_SCRIPT before paint, so React must not complain
+    <html lang="en" className={`${anton.variable} ${archivo.variable}`} suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+      </head>
+      <body className="font-sans antialiased">
+        <Providers>{children}</Providers>
+      </body>
     </html>
   );
 }

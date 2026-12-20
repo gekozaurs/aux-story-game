@@ -28,7 +28,7 @@ export default function PlayerList({
       {players.map((p) => (
         <li
           key={p.id}
-          className={`glass flex items-center gap-3 rounded-2xl px-3 py-2 ${
+          className={`chip flex items-center gap-3 rounded-2xl px-3 py-2 ${
             p.active ? "" : "opacity-45"
           }`}
         >

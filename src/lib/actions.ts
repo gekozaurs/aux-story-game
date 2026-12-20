@@ -9,10 +9,15 @@ import {
   type Player,
   type Room,
   type RoomBoard,
+  type ImageSources,
+  type RoomImage,
   type RoomSettings,
-  type StickerPreset,
+  type StoryLook,
   type Submission,
   type TrackResult,
+  STICKER_MAX_SCALE,
+  STICKER_MIN_SCALE,
+  stickerHome,
 } from "@/types/game";
 
 export const MAX_PLAYERS = 12;
@@ -201,7 +206,98 @@ export async function removeBoard(boardId: string) {
   ok(await supabase.from("room_boards").delete().eq("id", boardId));
 }
 
+/* --------------------------- Custom images --------------------------- */
+
+const isHttpUrl = (s: string) => {
+  try {
+    const u = new URL(s.trim());
+    return u.protocol === "https:" || u.protocol === "http:";
+  } catch {
+    return false;
+  }
+};
+export { isHttpUrl };
+
+function imageError(error: { code?: string; message: string }): Error {
+  if (error.code === "23505") return new Error("You already added that image.");
+  return new Error(error.message);
+}
+
+/** Add a pasted image link (no limit) */
+export async function addImageUrl(code: string, playerId: string, url: string) {
+  const clean = url.trim();
+  if (!isHttpUrl(clean)) throw new Error("That isn't a valid image link.");
+  const { error } = await supabase
+    .from("room_images")
+    .insert({ room_code: code, added_by: playerId, url: clean, kind: "url" });
+  if (error) throw imageError(error);
+}
+
+export async function updateImageUrl(imageId: string, url: string) {
+  const clean = url.trim();
+  if (!isHttpUrl(clean)) throw new Error("That isn't a valid image link.");
+  const { error } = await supabase.from("room_images").update({ url: clean }).eq("id", imageId);
+  if (error) throw imageError(error);
+}
+
+/**
+ * Remove a custom image. Deleting the uploaded file itself is best effort:
+ * the bucket can't be listed (so nobody can browse uploads), which also means
+ * the browser isn't allowed to delete files. Unused files stay in Storage.
+ */
+export async function removeImage(img: RoomImage) {
+  ok(await supabase.from("room_images").delete().eq("id", img.id));
+  if (img.storage_path) {
+    void supabase.storage.from(STORY_BUCKET).remove([img.storage_path]).catch(() => {});
+  }
+}
+
+/** Total custom images in the room, without revealing whose or which */
+export async function roomImageCount(code: string): Promise<number> {
+  const { data, error } = await supabase.rpc("room_image_count", { p_code: code });
+  if (error) return 0;
+  return typeof data === "number" ? data : 0;
+}
+
+export const STORY_BUCKET = "story-images";
+
+/** Upload one already-compressed image to Storage and add it to the pool */
+export async function uploadImage(code: string, playerId: string, blob: Blob) {
+  const ext = blob.type === "image/webp" ? "webp" : blob.type === "image/png" ? "png" : "jpg";
+  const path = `${code}/${playerId}/${uid().replace(/-/g, "")}.${ext}`;
+  const bucket = supabase.storage.from(STORY_BUCKET);
+  const up = await bucket.upload(path, blob, {
+    contentType: blob.type,
+    cacheControl: "31536000",
+    upsert: false,
+  });
+  if (up.error) throw new Error(up.error.message);
+  const url = bucket.getPublicUrl(path).data.publicUrl;
+  const { error } = await supabase.from("room_images").insert({
+    room_code: code,
+    added_by: playerId,
+    url,
+    kind: "upload",
+    storage_path: path,
+  });
+  if (error) {
+    await bucket.remove([path]); // e.g. over the 10-image limit: don't leave the file behind
+    throw imageError(error);
+  }
+}
+
+/** Tick / untick a photo source for the room (atomic, see set_image_source in SQL) */
+export async function setImageSource(code: string, key: keyof ImageSources, on: boolean) {
+  ok(await supabase.rpc("set_image_source", { p_code: code, p_key: key, p_on: on }));
+}
+
 /* ------------------------------ Images ------------------------------ */
+
+/** Everything fetchImage needs to know about the room's photo sources */
+export interface PoolCtx {
+  boards: RoomBoard[];
+  players: Player[];
+}
 
 interface PickedImage {
   url: string;
@@ -210,15 +306,11 @@ interface PickedImage {
 }
 
 /**
- * Pick the next photo. Priority: the room's active Pinterest boards, then the
- * host's pasted image list, then the vibe feed. Images already shown in this
- * room are skipped until the whole pool has been used once.
+ * Pick the next photo from every ticked source (default feed, Pinterest
+ * boards, custom images) pooled together. Images already shown in this room
+ * are skipped until the whole pool has been used once.
  */
-export async function fetchImage(
-  room: Room,
-  boards: RoomBoard[],
-  players: Player[]
-): Promise<PickedImage> {
+export async function fetchImage(room: Room, ctx: PoolCtx): Promise<PickedImage> {
   const settings = room.settings;
   const used = [...room.used_images];
   if (room.image_url && !used.includes(room.image_url)) used.push(room.image_url);
@@ -228,20 +320,23 @@ export async function fetchImage(
     used: exhausted ? [url] : [...used, url].slice(-USED_IMAGES_CAP),
   });
 
-  const feeds = activeBoards(boards, players).map((b) => b.rss_url);
-  const pool = (settings.customPool ?? []).filter(Boolean);
-
-  if (!feeds.length && pool.length) {
-    const fresh = shuffle(pool).find((u) => !skip.has(u));
-    return fresh ? remember(fresh, false) : remember(shuffle(pool)[0], true);
-  }
+  const sources = room.image_sources;
+  const feeds = sources.boards ? activeBoards(ctx.boards, ctx.players).map((b) => b.rss_url) : [];
 
   try {
     const res = await fetch("/api/images/random", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       cache: "no-store",
-      body: JSON.stringify({ boards: feeds, vibe: settings.vibe, exclude: used }),
+      body: JSON.stringify({
+        sources,
+        boards: feeds,
+        // Custom images are looked up on the server, so no browser (not even the
+        // host's) ever downloads other players' private picks
+        roomCode: room.code,
+        vibe: settings.vibe,
+        exclude: used,
+      }),
     });
     const json = await res.json();
     if (json.url) return remember(json.url as string, Boolean(json.exhausted));
@@ -261,8 +356,8 @@ const freshRound = {
   current_story_index: 0,
 };
 
-export async function startGame(room: Room, boards: RoomBoard[], players: Player[]) {
-  const img = await fetchImage(room, boards, players);
+export async function startGame(room: Room, ctx: PoolCtx) {
+  const img = await fetchImage(room, ctx);
   ok(await supabase.from("submissions").delete().eq("room_code", room.code));
   ok(await supabase.from("ratings").delete().eq("room_code", room.code));
   ok(
@@ -289,11 +384,11 @@ export async function toggleSkipVote(code: string, playerId: string, on: boolean
 }
 
 /** Host: swap the photo once enough players voted to skip */
-export async function rerollImage(room: Room, boards: RoomBoard[], players: Player[]) {
+export async function rerollImage(room: Room, ctx: PoolCtx) {
   const limit = room.settings.skips;
   if (limit === 0) throw new Error("Skipping is disabled in this room.");
   if (limit > 0 && room.skips_used >= limit) throw new Error("No skips left.");
-  const img = await fetchImage(room, boards, players);
+  const img = await fetchImage(room, ctx);
   // New photo = everyone starts this round's picks over
   ok(
     await supabase
@@ -323,8 +418,10 @@ export async function submitSong(
   playerId: string,
   track: TrackResult,
   startSec: number,
-  sticker: StickerPreset
+  look: StoryLook
 ) {
+  const home = stickerHome(look.sticker);
+  const clamp = (n: number) => Math.round(Math.min(100, Math.max(0, n)) * 10) / 10;
   ok(
     await supabase.from("submissions").upsert(
       {
@@ -337,7 +434,14 @@ export async function submitSong(
         thumbnail: track.thumbnail,
         duration_sec: track.durationSec,
         start_sec: startSec,
-        sticker,
+        sticker: look.sticker,
+        sticker_x: clamp(look.x ?? home.x),
+        sticker_y: clamp(look.y ?? home.y),
+        sticker_scale:
+          Math.round(Math.min(STICKER_MAX_SCALE, Math.max(STICKER_MIN_SCALE, look.scale)) * 100) /
+          100,
+        sticker_rotation: Math.round((((look.rotation % 360) + 540) % 360) - 180),
+        filter: look.filter,
       },
       { onConflict: "room_code,round,player_id" }
     )
@@ -416,7 +520,7 @@ export async function advanceStory(room: Room) {
   );
 }
 
-export async function nextRound(room: Room, boards: RoomBoard[], players: Player[]) {
+export async function nextRound(room: Room, ctx: PoolCtx) {
   if (room.round >= room.settings.rounds) {
     ok(
       await supabase
@@ -427,7 +531,7 @@ export async function nextRound(room: Room, boards: RoomBoard[], players: Player
     );
     return;
   }
-  const img = await fetchImage(room, boards, players);
+  const img = await fetchImage(room, ctx);
   ok(
     await supabase
       .from("rooms")
@@ -470,7 +574,8 @@ export async function playAgain(room: Room) {
         history: [],
         ended_reason: null,
         phase_ends_at: null,
-        // used_images is kept on purpose: the next game won't repeat photos
+        // Kept on purpose for the rematch: used_images (no repeat photos),
+        // image_sources, and the room_boards / room_images rows
       })
       .eq("code", room.code)
   );
