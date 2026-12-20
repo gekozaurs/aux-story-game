@@ -1,0 +1,281 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { Loader2, Lock, RefreshCw, Search, SkipForward, Unlock } from "lucide-react";
+import type { Player, Room, Submission, TrackResult } from "@/types/game";
+import {
+  advanceFromSubmission,
+  rerollImage,
+  submitSong,
+  withdrawSong,
+} from "@/lib/actions";
+import { fmtTime } from "@/lib/utils";
+import StoryPlayer from "./StoryPlayer";
+import Scrubber from "./Scrubber";
+import Timer from "./Timer";
+import PlayerList from "./PlayerList";
+
+interface Props {
+  room: Room;
+  me: Player;
+  players: Player[];
+  submissions: Submission[];
+  isHost: boolean;
+}
+
+const durOf = (t: TrackResult) => (t.durationSec > 0 ? t.durationSec : 240);
+
+export default function SubmissionPhase({
+  room,
+  me,
+  players,
+  submissions,
+  isHost,
+}: Props) {
+  const snippet = room.settings.snippetSeconds;
+  const roundSubs = submissions.filter((s) => s.round === room.round);
+  const mine = roundSubs.find((s) => s.player_id === me.id);
+  const lockedIds = new Set(roundSubs.map((s) => s.player_id));
+  const lockedCount = players.filter((p) => lockedIds.has(p.id)).length;
+
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState<TrackResult[]>([]);
+  const [isMock, setIsMock] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const [selected, setSelected] = useState<TrackResult | null>(null);
+  const [startSec, setStartSec] = useState(0);
+  const [previewStart, setPreviewStart] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Debounced song search
+  useEffect(() => {
+    const ctrl = new AbortController();
+    const t = setTimeout(
+      async () => {
+        setSearching(true);
+        try {
+          const r = await fetch(`/api/music/search?q=${encodeURIComponent(query)}`, {
+            signal: ctrl.signal,
+          });
+          const j = await r.json();
+          setResults(j.results ?? []);
+          setIsMock(Boolean(j.mock));
+        } catch {
+          /* aborted or offline */
+        } finally {
+          if (!ctrl.signal.aborted) setSearching(false);
+        }
+      },
+      query ? 350 : 0
+    );
+    return () => {
+      clearTimeout(t);
+      ctrl.abort();
+    };
+  }, [query]);
+
+  const pick = (t: TrackResult) => {
+    setSelected(t);
+    const maxStart = Math.max(0, durOf(t) - snippet);
+    const s = Math.min(maxStart, Math.round(durOf(t) * 0.3));
+    setStartSec(s);
+    setPreviewStart(s);
+    setError(null);
+  };
+
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await fn();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const skipsLeft = room.settings.skips < 0 ? Infinity : room.settings.skips - room.skips_used;
+
+  const storyTrack = mine
+    ? { videoId: mine.video_id, title: mine.title, artist: mine.artist, thumbnail: mine.thumbnail }
+    : selected
+    ? {
+        videoId: selected.videoId,
+        title: selected.title,
+        artist: selected.artist,
+        thumbnail: selected.thumbnail,
+      }
+    : null;
+
+  return (
+    <div className="grid gap-6 md:grid-cols-[minmax(0,380px)_1fr]">
+      <div className="flex flex-col items-center gap-3">
+        <StoryPlayer
+          imageUrl={room.image_url}
+          track={storyTrack}
+          startSec={mine ? mine.start_sec : previewStart}
+          snippetSec={snippet}
+          label="Your Story"
+        />
+      </div>
+
+      <div className="flex min-w-0 flex-col gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="text-xs uppercase tracking-widest text-white/50">
+              Round {room.round} of {room.settings.rounds}
+            </p>
+            <h2 className="text-xl font-semibold">Pick the perfect song</h2>
+          </div>
+          <div className="flex items-center gap-2">
+            {room.settings.skips !== 0 && (
+              <button
+                disabled={busy || skipsLeft <= 0}
+                onClick={() => run(() => rerollImage(room))}
+                className="glass flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm text-white/80 transition hover:bg-white/10 disabled:opacity-40"
+              >
+                <RefreshCw size={14} />
+                Skip photo
+                {Number.isFinite(skipsLeft) ? ` (${skipsLeft} left)` : ""}
+              </button>
+            )}
+            <Timer endsAt={room.phase_ends_at} />
+          </div>
+        </div>
+
+        {mine ? (
+          <div className="glass flex flex-col gap-3 rounded-3xl p-5">
+            <div className="flex items-center gap-2 text-emerald-300">
+              <Lock size={16} />
+              <span className="font-semibold">Locked in</span>
+            </div>
+            <p className="text-sm text-white/70">
+              {mine.title} · starts at {fmtTime(mine.start_sec)}. Waiting for everyone else...
+            </p>
+            <button
+              disabled={busy}
+              onClick={() => run(() => withdrawSong(room, me.id))}
+              className="flex w-fit items-center gap-1.5 rounded-full bg-white/10 px-4 py-2 text-sm hover:bg-white/20 disabled:opacity-50"
+            >
+              <Unlock size={14} /> Change my song
+            </button>
+          </div>
+        ) : (
+          <>
+            <div className="relative">
+              <Search
+                size={18}
+                className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-white/40"
+              />
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search a song or artist"
+                className="glass w-full rounded-2xl py-3.5 pl-11 pr-4 text-base outline-none placeholder:text-white/40 focus:border-white/30"
+              />
+              {searching && (
+                <Loader2
+                  size={16}
+                  className="absolute right-4 top-1/2 -translate-y-1/2 animate-spin text-white/50"
+                />
+              )}
+            </div>
+
+            {isMock && (
+              <p className="text-xs text-white/40">
+                Showing demo tracks. Add a YOUTUBE_API_KEY to search any song.
+              </p>
+            )}
+
+            <ul className="no-scrollbar flex max-h-[34vh] flex-col gap-2 overflow-y-auto">
+              {results.length === 0 && !searching && (
+                <li className="py-6 text-center text-sm text-white/40">
+                  {query ? "No results. Try something else." : "Search for any song to get started."}
+                </li>
+              )}
+              {results.map((t) => (
+                <li key={t.videoId}>
+                  <button
+                    onClick={() => pick(t)}
+                    className={`flex w-full items-center gap-3 rounded-2xl p-2 text-left transition ${
+                      selected?.videoId === t.videoId
+                        ? "bg-white/15 ring-1 ring-pink-400/60"
+                        : "bg-white/5 hover:bg-white/10"
+                    }`}
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={t.thumbnail}
+                      alt=""
+                      className="h-12 w-12 shrink-0 rounded-xl object-cover"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium">{t.title}</p>
+                      <p className="truncate text-xs text-white/50">{t.artist}</p>
+                    </div>
+                    <span className="text-xs tabular-nums text-white/40">
+                      {t.durationSec ? fmtTime(t.durationSec) : ""}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+
+            {selected && (
+              <Scrubber
+                duration={durOf(selected)}
+                snippetSec={snippet}
+                startSec={startSec}
+                seed={selected.videoId}
+                onChange={setStartSec}
+                onCommit={(v) => {
+                  setStartSec(v);
+                  setPreviewStart(v);
+                }}
+              />
+            )}
+
+            <button
+              disabled={!selected || busy}
+              onClick={() =>
+                selected && run(() => submitSong(room, me.id, selected, startSec))
+              }
+              className="ig-gradient flex items-center justify-center gap-2 rounded-2xl py-3.5 text-base font-bold shadow-xl transition hover:brightness-110 disabled:opacity-40"
+            >
+              {busy ? <Loader2 size={18} className="animate-spin" /> : <Lock size={18} />}
+              Lock in
+            </button>
+          </>
+        )}
+
+        {error && (
+          <p className="rounded-xl bg-red-500/15 px-4 py-2 text-sm text-red-300">{error}</p>
+        )}
+
+        <div>
+          <div className="mb-2 flex items-center justify-between text-sm">
+            <span className="font-semibold text-white/70">
+              {lockedCount} / {players.length} locked in
+            </span>
+            {isHost && (
+              <button
+                onClick={() => run(() => advanceFromSubmission(room, players, roundSubs))}
+                className="flex items-center gap-1 text-xs text-white/50 hover:text-white"
+              >
+                <SkipForward size={12} /> Skip ahead
+              </button>
+            )}
+          </div>
+          <PlayerList
+            players={players}
+            hostId={room.host_id}
+            meId={me.id}
+            doneIds={lockedIds}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}

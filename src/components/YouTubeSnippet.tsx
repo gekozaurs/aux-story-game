@@ -1,0 +1,182 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+
+declare global {
+  interface Window {
+    YT?: any;
+    onYouTubeIframeAPIReady?: () => void;
+  }
+}
+
+let apiPromise: Promise<void> | null = null;
+function loadYT(): Promise<void> {
+  if (typeof window === "undefined") return new Promise<void>(() => {});
+  if (window.YT?.Player) return Promise.resolve();
+  if (apiPromise) return apiPromise;
+  apiPromise = new Promise<void>((resolve) => {
+    const prev = window.onYouTubeIframeAPIReady;
+    window.onYouTubeIframeAPIReady = () => {
+      prev?.();
+      resolve();
+    };
+    const s = document.createElement("script");
+    s.src = "https://www.youtube.com/iframe_api";
+    s.async = true;
+    document.head.appendChild(s);
+  });
+  return apiPromise;
+}
+
+interface Props {
+  videoId: string | null;
+  startSec: number;
+  snippetSec: number;
+  playing: boolean;
+  muted: boolean;
+  onElapsed?: (sec: number) => void;
+  /** Browser refused to autoplay: parent should show "Tap to Play" */
+  onBlocked?: () => void;
+  onError?: () => void;
+}
+
+/**
+ * Invisible YouTube player that plays [startSec, startSec + snippetSec] on loop.
+ * Audio only: the photo is shown by StoryCard.
+ */
+export default function YouTubeSnippet({
+  videoId,
+  startSec,
+  snippetSec,
+  playing,
+  muted,
+  onElapsed,
+  onBlocked,
+  onError,
+}: Props) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const playerRef = useRef<any>(null);
+  const loadedKey = useRef("");
+  const [ready, setReady] = useState(false);
+  const latest = useRef({ startSec, snippetSec, onElapsed, onBlocked, onError });
+  const key = videoId ? `${videoId}:${startSec}` : "";
+
+  useEffect(() => {
+    latest.current = { startSec, snippetSec, onElapsed, onBlocked, onError };
+  });
+
+  // Create the player once
+  useEffect(() => {
+    let cancelled = false;
+    loadYT().then(() => {
+      if (cancelled || !hostRef.current || !window.YT?.Player) return;
+      const el = document.createElement("div");
+      hostRef.current.appendChild(el);
+      playerRef.current = new window.YT.Player(el, {
+        width: "200",
+        height: "200",
+        playerVars: {
+          controls: 0,
+          playsinline: 1,
+          rel: 0,
+          modestbranding: 1,
+          disablekb: 1,
+          fs: 0,
+          iv_load_policy: 3,
+        },
+        events: {
+          onReady: () => {
+            if (!cancelled) setReady(true);
+          },
+          onStateChange: (e: any) => {
+            if (e.data === 0) {
+              // Video ended before the snippet did: loop
+              playerRef.current?.seekTo(latest.current.startSec, true);
+              playerRef.current?.playVideo();
+            }
+          },
+          onError: () => latest.current.onError?.(),
+        },
+      });
+    });
+    return () => {
+      cancelled = true;
+      try {
+        playerRef.current?.destroy();
+      } catch {
+        /* ignore */
+      }
+      playerRef.current = null;
+      loadedKey.current = "";
+      setReady(false);
+    };
+  }, []);
+
+  // Play / pause / load / mute
+  useEffect(() => {
+    const p = playerRef.current;
+    if (!ready || !p) return;
+    try {
+      if (muted) p.mute();
+      else p.unMute();
+
+      if (!videoId) {
+        p.pauseVideo?.();
+        return;
+      }
+
+      if (playing) {
+        if (loadedKey.current !== key) {
+          p.loadVideoById({ videoId, startSeconds: startSec });
+          loadedKey.current = key;
+        } else {
+          p.playVideo();
+        }
+        const t = setTimeout(() => {
+          const s = p.getPlayerState?.();
+          if (s !== 1 && s !== 3) latest.current.onBlocked?.();
+        }, 2500);
+        return () => clearTimeout(t);
+      }
+
+      p.pauseVideo?.();
+      if (loadedKey.current !== key) {
+        p.cueVideoById({ videoId, startSeconds: startSec });
+        loadedKey.current = key;
+      }
+    } catch {
+      /* player not ready yet */
+    }
+  }, [ready, playing, muted, key, videoId, startSec]);
+
+  // Report progress and enforce the snippet length
+  useEffect(() => {
+    if (!ready || !playing || !videoId) return;
+    const id = setInterval(() => {
+      const p = playerRef.current;
+      if (!p || loadedKey.current !== key) return;
+      try {
+        if (p.getPlayerState?.() !== 1) return;
+        const el = p.getCurrentTime() - startSec;
+        if (el >= snippetSec) {
+          p.seekTo(startSec, true);
+          latest.current.onElapsed?.(0);
+          return;
+        }
+        latest.current.onElapsed?.(Math.max(0, el));
+      } catch {
+        /* ignore */
+      }
+    }, 250);
+    return () => clearInterval(id);
+  }, [ready, playing, videoId, key, startSec, snippetSec]);
+
+  return (
+    <div
+      ref={hostRef}
+      aria-hidden
+      className="pointer-events-none fixed bottom-0 right-0 h-[2px] w-[2px] overflow-hidden opacity-[0.01]"
+    />
+  );
+}

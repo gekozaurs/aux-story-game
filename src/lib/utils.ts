@@ -1,0 +1,57 @@
+const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no 0/O/1/I
+
+export function genRoomCode(len = 5) {
+  let s = "";
+  for (let i = 0; i < len; i++) {
+    s += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
+  }
+  return s;
+}
+
+export function uid(): string {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
+    return crypto.randomUUID();
+  }
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    return (c === "x" ? r : (r & 0x3) | 0x8).toString(16);
+  });
+}
+
+const COLORS = [
+  "#f58529", "#dd2a7b", "#8134af", "#515bd4",
+  "#00c2a8", "#ffd23f", "#ff6b6b", "#4dabf7",
+];
+export function randomColor() {
+  return COLORS[Math.floor(Math.random() * COLORS.length)];
+}
+
+export function initials(name: string) {
+  return name.trim().slice(0, 2).toUpperCase() || "?";
+}
+
+function hash(str: string) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+/** Same shuffled order on every client (deterministic per room + round) */
+export function seededOrder<T extends { id: string }>(
+  items: T[],
+  seed: string
+): T[] {
+  return [...items].sort((a, b) => hash(a.id + seed) - hash(b.id + seed));
+}
+
+export function fmtTime(sec: number) {
+  const s = Math.max(0, Math.floor(sec));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+/** Local storage helpers for remembering who you are in a room */
+export const playerKey = (code: string) => `aux-player-${code}`;
+export const nameKey = "aux-name";
