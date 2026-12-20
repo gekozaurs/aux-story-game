@@ -3,6 +3,7 @@
 import { useState } from "react";
 import StoryCard from "./StoryCard";
 import YouTubeSnippet from "./YouTubeSnippet";
+import type { StickerPreset } from "@/types/game";
 
 // Once the person has tapped anywhere on the page, later tracks can auto-play
 let unlocked = false;
@@ -32,6 +33,9 @@ interface Props {
   sublabel?: string;
   segments?: number;
   activeIndex?: number;
+  sticker?: StickerPreset;
+  /** Drawn over the photo, e.g. floating reactions */
+  overlay?: React.ReactNode;
 }
 
 /** StoryCard + the hidden YouTube player, wired together */
@@ -44,6 +48,8 @@ export default function StoryPlayer({
   sublabel,
   segments = 1,
   activeIndex = 0,
+  sticker = "pill",
+  overlay,
 }: Props) {
   const key = track ? `${track.videoId}:${startSec}` : "";
   const [prevKey, setPrevKey] = useState(key);
@@ -52,6 +58,7 @@ export default function StoryPlayer({
   const [muted, setMuted] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [restart, setRestart] = useState(0);
 
   // New track or new start time: reset (and autoplay if the browser allows it)
   if (prevKey !== key) {
@@ -68,6 +75,16 @@ export default function StoryPlayer({
     unlocked = true;
     setUserPaused(false);
     setPlaying(true);
+  };
+
+  /** Jump back to the start of the snippet and play */
+  const replay = () => {
+    if (!track) return;
+    unlocked = true;
+    setElapsed(0);
+    setUserPaused(false);
+    setPlaying(true);
+    setRestart((n) => n + 1);
   };
 
   const togglePlay = () => {
@@ -98,6 +115,9 @@ export default function StoryPlayer({
         onTogglePlay={togglePlay}
         onToggleMute={() => setMuted((m) => !m)}
         onTap={tap}
+        onReplay={replay}
+        sticker={sticker}
+        overlay={overlay}
       />
       <YouTubeSnippet
         videoId={track?.videoId ?? null}
@@ -105,6 +125,7 @@ export default function StoryPlayer({
         snippetSec={snippetSec}
         playing={playing}
         muted={muted}
+        restartToken={restart}
         onElapsed={setElapsed}
         onBlocked={() => setPlaying(false)}
         onError={() => {

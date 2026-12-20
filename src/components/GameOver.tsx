@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
-import { ChevronLeft, ChevronRight, Crown, Loader2, RotateCcw } from "lucide-react";
-import type { Player, Room } from "@/types/game";
+import { Crown, Heart, Loader2, RotateCcw } from "lucide-react";
+import type { Player, Rating, Room, Submission } from "@/types/game";
 import { playAgain } from "@/lib/actions";
+import { computeResults, type Standing } from "@/lib/stats";
 import { initials } from "@/lib/utils";
 import StoryPlayer from "./StoryPlayer";
 
@@ -13,15 +14,39 @@ interface Props {
   room: Room;
   me: Player;
   players: Player[];
+  submissions: Submission[];
+  ratings: Rating[];
   isHost: boolean;
 }
 
-export default function GameOver({ room, players, isHost }: Props) {
-  const ranked = [...players].sort((a, b) => b.score - a.score);
+function Avatar({ p, size = 28 }: { p: Player | undefined; size?: number }) {
+  return (
+    <div
+      className="flex shrink-0 items-center justify-center rounded-full font-bold text-white ring-2 ring-black/30"
+      style={{ background: p?.color ?? "#555", width: size, height: size, fontSize: size * 0.4 }}
+      title={p?.name}
+    >
+      {initials(p?.name ?? "?")}
+    </div>
+  );
+}
+
+const PODIUM_STYLE: Record<number, { height: string; color: string; delay: number }> = {
+  1: { height: "h-40", color: "from-yellow-300 to-amber-500", delay: 0.9 },
+  2: { height: "h-28", color: "from-slate-300 to-slate-500", delay: 0.5 },
+  3: { height: "h-20", color: "from-orange-300 to-orange-600", delay: 0.2 },
+};
+
+const ordinal = (n: number) => (n === 1 ? "1st" : n === 2 ? "2nd" : n === 3 ? "3rd" : `${n}th`);
+
+export default function GameOver({ room, me, players, submissions, ratings, isHost }: Props) {
+  const { stories, standings, superlatives } = useMemo(
+    () => computeResults(players, submissions, ratings),
+    [players, submissions, ratings]
+  );
   const [busy, setBusy] = useState(false);
-  const [recapIdx, setRecapIdx] = useState(0);
-  const history = room.history;
-  const h = history[Math.min(recapIdx, Math.max(0, history.length - 1))];
+  const [sel, setSel] = useState(0);
+  const current = stories[sel] ?? stories[0];
 
   // Confetti burst on arrival
   useEffect(() => {
@@ -42,12 +67,14 @@ export default function GameOver({ room, players, isHost }: Props) {
     };
   }, []);
 
-  // Podium order: 2nd, 1st, 3rd
-  const podium = [
-    { p: ranked[1], place: 2, height: "h-28", color: "from-slate-300 to-slate-500" },
-    { p: ranked[0], place: 1, height: "h-40", color: "from-yellow-300 to-amber-500" },
-    { p: ranked[2], place: 3, height: "h-20", color: "from-orange-300 to-orange-600" },
-  ];
+  // Podium groups (ties share a step). Shown as 2nd, 1st, 3rd.
+  const groups = new Map<number, Standing[]>();
+  for (const s of standings) {
+    if (s.place > 3) continue;
+    groups.set(s.place, [...(groups.get(s.place) ?? []), s]);
+  }
+  const podium = [2, 1, 3].map((place) => ({ place, group: groups.get(place) ?? [] }));
+  const champs = groups.get(1) ?? [];
 
   const again = async () => {
     setBusy(true);
@@ -61,94 +88,191 @@ export default function GameOver({ room, players, isHost }: Props) {
   return (
     <div className="flex flex-col items-center gap-10">
       <div className="text-center">
-        <h2 className="ig-text text-4xl font-black">Game over</h2>
-        <p className="mt-1 text-white/60">Final standings</p>
+        <h2 className="ig-text text-4xl font-black">The big reveal</h2>
+        <p className="mt-1 text-white/60">
+          {champs.length > 1
+            ? `${champs.map((c) => c.player.name).join(" & ")} share 1st place!`
+            : champs.length === 1
+            ? `${champs[0].player.name} ran the aux`
+            : "Final standings"}
+        </p>
+        {room.ended_reason && (
+          <p className="mx-auto mt-3 max-w-sm rounded-xl bg-white/10 px-4 py-2 text-sm text-white/70">
+            {room.ended_reason}
+          </p>
+        )}
       </div>
 
+      {/* Podium */}
       <div className="flex items-end justify-center gap-3">
-        {podium.map(({ p, place, height, color }) =>
-          p ? (
+        {podium.map(({ place, group }) => {
+          const st = PODIUM_STYLE[place];
+          if (!group.length) return <div key={place} className="w-24 sm:w-32" />;
+          return (
             <motion.div
               key={place}
               initial={{ opacity: 0, y: 40 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: place === 1 ? 0.9 : place === 2 ? 0.5 : 0.2, type: "spring" }}
-              className="flex w-24 flex-col items-center gap-2 sm:w-32"
+              transition={{ delay: st.delay, type: "spring" }}
+              className="flex w-24 flex-col items-center gap-2 sm:w-36"
             >
               {place === 1 && <Crown className="text-yellow-300" />}
-              <div
-                className="flex h-14 w-14 items-center justify-center rounded-full text-lg font-bold text-white ring-2 ring-white/30"
-                style={{ background: p.color }}
-              >
-                {initials(p.name)}
+              <div className="flex -space-x-3">
+                {group.map((g) => (
+                  <Avatar key={g.player.id} p={g.player} size={group.length > 2 ? 40 : 56} />
+                ))}
               </div>
-              <p className="max-w-full truncate text-sm font-semibold">{p.name}</p>
-              <p className="text-xs tabular-nums text-white/60">{p.score} pts</p>
+              <p className="max-w-full truncate text-center text-sm font-semibold">
+                {group.map((g) => g.player.name).join(" & ")}
+              </p>
+              <p className="flex items-center gap-1 text-xs tabular-nums text-white/70">
+                <Heart size={12} className="text-pink-400" fill="currentColor" />
+                {group[0].hearts}
+              </p>
               <div
-                className={`flex w-full items-start justify-center rounded-t-2xl bg-gradient-to-b ${color} ${height} pt-2 text-2xl font-black text-black/70`}
+                className={`flex w-full items-start justify-center rounded-t-2xl bg-gradient-to-b ${st.color} ${st.height} pt-2 text-2xl font-black text-black/70`}
               >
                 {place}
               </div>
             </motion.div>
-          ) : (
-            <div key={place} className="w-24 sm:w-32" />
-          )
-        )}
+          );
+        })}
       </div>
 
-      {ranked.length > 3 && (
-        <ul className="glass w-full max-w-md rounded-2xl p-3">
-          {ranked.slice(3).map((p, i) => (
-            <li key={p.id} className="flex items-center gap-3 px-2 py-1.5 text-sm">
-              <span className="w-5 text-white/40">{i + 4}</span>
-              <span className="flex-1 truncate">{p.name}</span>
-              <span className="tabular-nums text-white/60">{p.score}</span>
-            </li>
-          ))}
-        </ul>
+      {/* Full standings */}
+      <ul className="glass w-full max-w-md rounded-2xl p-3">
+        {standings.map((s) => (
+          <li key={s.player.id} className="flex items-center gap-3 px-2 py-1.5 text-sm">
+            <span className="w-8 text-white/40">{ordinal(s.place)}</span>
+            <Avatar p={s.player} size={24} />
+            <span className="flex-1 truncate">
+              {s.player.name}
+              {s.player.id === me.id && <span className="ml-1 text-xs text-white/50">(you)</span>}
+            </span>
+            <span className="flex items-center gap-1 font-bold tabular-nums">
+              <Heart size={12} className="text-pink-400" fill="currentColor" />
+              {s.hearts}
+            </span>
+          </li>
+        ))}
+      </ul>
+
+      {/* Superlatives */}
+      {superlatives.length > 0 && (
+        <section className="w-full max-w-3xl">
+          <h3 className="mb-3 text-center text-sm font-semibold uppercase tracking-widest text-white/50">
+            Superlatives
+          </h3>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {superlatives.map((s, i) => (
+              <motion.div
+                key={s.key}
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 1.2 + i * 0.15 }}
+                className="glass flex flex-col gap-2 rounded-2xl p-4"
+              >
+                <div className="flex items-center gap-2">
+                  <span className="text-2xl">{s.emoji}</span>
+                  <span className="font-bold">{s.title}</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <div className="flex -space-x-2">
+                    {s.winners.map((w) => (
+                      <Avatar key={w.id} p={w} size={26} />
+                    ))}
+                  </div>
+                  <span className="truncate text-sm font-semibold">
+                    {s.winners.map((w) => w.name).join(" & ")}
+                  </span>
+                </div>
+                <p className="text-xs text-white/60">{s.detail}</p>
+              </motion.div>
+            ))}
+          </div>
+        </section>
       )}
 
-      {h && (
-        <div className="flex flex-col items-center gap-3">
-          <h3 className="text-sm font-semibold uppercase tracking-widest text-white/50">
-            Winning stories
-          </h3>
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => setRecapIdx((i) => Math.max(0, i - 1))}
-              disabled={recapIdx === 0}
-              aria-label="Previous"
-              className="glass rounded-full p-2 disabled:opacity-30"
-            >
-              <ChevronLeft />
-            </button>
-            <div>
-              <StoryPlayer
-                imageUrl={h.image_url}
-                track={{
-                  videoId: h.video_id,
-                  title: h.title,
-                  artist: h.artist,
-                  thumbnail: h.thumbnail,
-                }}
-                startSec={h.start_sec}
-                snippetSec={h.snippet_seconds}
-                label={`${h.winner_name}'s Story`}
-                sublabel={`Round ${h.round}`}
-                segments={history.length}
-                activeIndex={Math.min(recapIdx, history.length - 1)}
-              />
-            </div>
-            <button
-              onClick={() => setRecapIdx((i) => Math.min(history.length - 1, i + 1))}
-              disabled={recapIdx >= history.length - 1}
-              aria-label="Next"
-              className="glass rounded-full p-2 disabled:opacity-30"
-            >
-              <ChevronRight />
-            </button>
+      {/* Every story with its full breakdown */}
+      {current && (
+        <section className="grid w-full gap-6 md:grid-cols-[minmax(0,360px)_1fr]">
+          <div className="flex flex-col items-center">
+            <StoryPlayer
+              imageUrl={current.sub.image_url}
+              track={{
+                videoId: current.sub.video_id,
+                title: current.sub.title,
+                artist: current.sub.artist,
+                thumbnail: current.sub.thumbnail,
+              }}
+              startSec={current.sub.start_sec}
+              snippetSec={room.settings.snippetSeconds}
+              label={`${current.owner?.name ?? "Player"}'s Story`}
+              sublabel={`Round ${current.sub.round}`}
+              sticker={current.sub.sticker}
+              segments={stories.length}
+              activeIndex={sel}
+            />
           </div>
-        </div>
+          <div className="flex min-w-0 flex-col gap-2">
+            <h3 className="text-sm font-semibold uppercase tracking-widest text-white/50">
+              Every story, every heart
+            </h3>
+            <ul className="no-scrollbar flex max-h-[70vh] flex-col gap-2 overflow-y-auto">
+              {stories.map((s, i) => (
+                <li key={s.sub.id}>
+                  <button
+                    onClick={() => setSel(i)}
+                    className={`flex w-full flex-col gap-2 rounded-2xl p-3 text-left transition ${
+                      sel === i ? "bg-white/15 ring-1 ring-pink-400/60" : "bg-white/5 hover:bg-white/10"
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <Avatar p={s.owner} size={34} />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-semibold">
+                          {s.owner?.name ?? "Player"}
+                          <span className="ml-1.5 text-xs font-normal text-white/40">
+                            Round {s.sub.round}
+                          </span>
+                        </p>
+                        <p className="truncate text-xs text-white/60">
+                          {s.sub.title} · {s.sub.artist}
+                        </p>
+                      </div>
+                      <div className="text-right">
+                        <p className="flex items-center justify-end gap-1 text-lg font-bold tabular-nums">
+                          <Heart size={14} className="text-pink-400" fill="currentColor" />
+                          {s.total}
+                        </p>
+                        <p className="text-[11px] text-white/50">
+                          {s.avg === null ? "no ratings" : `avg ${s.avg.toFixed(1)}`}
+                        </p>
+                      </div>
+                    </div>
+                    {s.ratings.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pl-[46px]">
+                        {s.ratings.map((r) => {
+                          const rater = players.find((p) => p.id === r.rater_id);
+                          return (
+                            <span
+                              key={r.id}
+                              className="flex items-center gap-1 rounded-full bg-black/30 px-2 py-0.5 text-[11px]"
+                            >
+                              {rater?.name ?? "Player"}
+                              <Heart size={10} className="text-pink-400" fill="currentColor" />
+                              <span className="font-semibold tabular-nums">{r.hearts}</span>
+                            </span>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </section>
       )}
 
       <div className="flex w-full max-w-sm flex-col gap-3">

@@ -68,6 +68,16 @@ body {
   }
 }
 
+.vinyl-spin {
+  animation: vinyl-spin 3.2s linear infinite;
+}
+
+@keyframes vinyl-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }

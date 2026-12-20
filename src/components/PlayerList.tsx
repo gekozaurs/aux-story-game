@@ -28,7 +28,9 @@ export default function PlayerList({
       {players.map((p) => (
         <li
           key={p.id}
-          className="glass flex items-center gap-3 rounded-2xl px-3 py-2"
+          className={`glass flex items-center gap-3 rounded-2xl px-3 py-2 ${
+            p.active ? "" : "opacity-45"
+          }`}
         >
           <div
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-sm font-bold text-white"
@@ -46,8 +48,13 @@ export default function PlayerList({
             {p.id === hostId && (
               <Crown size={14} className="shrink-0 text-yellow-300" />
             )}
+            {!p.active && (
+              <span className="rounded-full bg-white/10 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-white/60">
+                Away
+              </span>
+            )}
           </div>
-          {showReady && (
+          {showReady && p.active && (
             <span className="flex items-center gap-1.5 text-xs text-emerald-300">
               <span className="relative flex h-2 w-2">
                 <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />
@@ -57,6 +64,7 @@ export default function PlayerList({
             </span>
           )}
           {doneIds &&
+            (p.active || doneIds.has(p.id)) &&
             (doneIds.has(p.id) ? (
               <span className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-300">
                 <Check size={14} />

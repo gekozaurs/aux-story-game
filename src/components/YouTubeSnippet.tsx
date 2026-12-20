@@ -35,6 +35,8 @@ interface Props {
   snippetSec: number;
   playing: boolean;
   muted: boolean;
+  /** Change this number to jump back to the start of the snippet */
+  restartToken?: number;
   onElapsed?: (sec: number) => void;
   /** Browser refused to autoplay: parent should show "Tap to Play" */
   onBlocked?: () => void;
@@ -51,6 +53,7 @@ export default function YouTubeSnippet({
   snippetSec,
   playing,
   muted,
+  restartToken = 0,
   onElapsed,
   onBlocked,
   onError,
@@ -150,7 +153,23 @@ export default function YouTubeSnippet({
     }
   }, [ready, playing, muted, key, videoId, startSec]);
 
-  // Report progress and enforce the snippet length
+  // Replay button: seek back to the snippet start
+  const lastRestart = useRef(restartToken);
+  useEffect(() => {
+    if (lastRestart.current === restartToken) return;
+    lastRestart.current = restartToken;
+    const p = playerRef.current;
+    if (!ready || !p || loadedKey.current !== key) return; // not loaded yet: it starts at startSec anyway
+    try {
+      p.seekTo(latest.current.startSec, true);
+      p.playVideo();
+      latest.current.onElapsed?.(0);
+    } catch {
+      /* ignore */
+    }
+  }, [restartToken, ready, key]);
+
+  // Report progress and enforce the snippet length (loops back to the start)
   useEffect(() => {
     if (!ready || !playing || !videoId) return;
     const id = setInterval(() => {

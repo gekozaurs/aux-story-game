@@ -5,18 +5,41 @@ import { supabase } from "@/lib/supabase";
 import {
   DEFAULT_SETTINGS,
   type Player,
+  type Rating,
   type Room,
+  type RoomBoard,
   type Submission,
-  type Vote,
 } from "@/types/game";
 
+const arr = <T,>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
+
+/** Fills in defaults so the UI still works if the SQL migration hasn't run yet */
 function normalizeRoom(r: Room): Room {
   return {
     ...r,
     settings: { ...DEFAULT_SETTINGS, ...(r.settings ?? {}) },
-    history: Array.isArray(r.history) ? r.history : [],
+    history: arr(r.history),
+    story_order: arr<string>(r.story_order),
+    current_story_index: r.current_story_index ?? 0,
+    story_started_at: r.story_started_at ?? null,
+    round_started_at: r.round_started_at ?? null,
+    skip_votes: arr<string>(r.skip_votes),
+    used_images: arr<string>(r.used_images),
+    ended_reason: r.ended_reason ?? null,
   };
 }
+
+const normalizePlayers = (ps: Player[]) =>
+  ps.map((p) => ({ ...p, active: p.active ?? true, left_at: p.left_at ?? null }));
+
+const normalizeSubs = (ss: Submission[]) =>
+  ss.map((s) => ({
+    ...s,
+    sticker: s.sticker ?? "pill",
+    image_url: s.image_url ?? null,
+    submitted_at: s.submitted_at ?? s.created_at,
+    round_started_at: s.round_started_at ?? null,
+  }));
 
 /**
  * Loads a room and keeps it live through Supabase Realtime.
@@ -27,7 +50,8 @@ export function useRoom(code: string) {
   const [room, setRoom] = useState<Room | null>(null);
   const [players, setPlayers] = useState<Player[]>([]);
   const [submissions, setSubmissions] = useState<Submission[]>([]);
-  const [votes, setVotes] = useState<Vote[]>([]);
+  const [ratings, setRatings] = useState<Rating[]>([]);
+  const [boards, setBoards] = useState<RoomBoard[]>([]);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -79,7 +103,7 @@ export function useRoom(code: string) {
             .select("*")
             .eq("room_code", code)
             .order("joined_at", { ascending: true }),
-        setPlayers
+        (d) => setPlayers(normalizePlayers(d))
       ),
     [code, guard]
   );
@@ -89,24 +113,39 @@ export function useRoom(code: string) {
       guard<Submission[]>(
         "subs",
         () => supabase.from("submissions").select("*").eq("room_code", code),
-        setSubmissions
+        (d) => setSubmissions(normalizeSubs(d))
       ),
     [code, guard]
   );
 
-  const loadVotes = useCallback(
+  const loadRatings = useCallback(
     () =>
-      guard<Vote[]>(
-        "votes",
-        () => supabase.from("votes").select("*").eq("room_code", code),
-        setVotes
+      guard<Rating[]>(
+        "ratings",
+        () => supabase.from("ratings").select("*").eq("room_code", code),
+        setRatings
+      ),
+    [code, guard]
+  );
+
+  const loadBoards = useCallback(
+    () =>
+      guard<RoomBoard[]>(
+        "boards",
+        () =>
+          supabase
+            .from("room_boards")
+            .select("*")
+            .eq("room_code", code)
+            .order("created_at", { ascending: true }),
+        setBoards
       ),
     [code, guard]
   );
 
   const loadAll = useCallback(async () => {
-    await Promise.all([loadRoom(), loadPlayers(), loadSubs(), loadVotes()]);
-  }, [loadRoom, loadPlayers, loadSubs, loadVotes]);
+    await Promise.all([loadRoom(), loadPlayers(), loadSubs(), loadRatings(), loadBoards()]);
+  }, [loadRoom, loadPlayers, loadSubs, loadRatings, loadBoards]);
 
   useEffect(() => {
     if (!code) return;
@@ -152,13 +191,23 @@ export function useRoom(code: string) {
       )
       .on(
         "postgres_changes",
-        { event: "*", schema: "public", table: "votes", filter: `room_code=eq.${code}` },
-        () => void loadVotes()
+        { event: "*", schema: "public", table: "ratings", filter: `room_code=eq.${code}` },
+        () => void loadRatings()
       )
       .on(
         "postgres_changes",
-        { event: "DELETE", schema: "public", table: "votes" },
-        () => void loadVotes()
+        { event: "DELETE", schema: "public", table: "ratings" },
+        () => void loadRatings()
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "room_boards", filter: `room_code=eq.${code}` },
+        () => void loadBoards()
+      )
+      .on(
+        "postgres_changes",
+        { event: "DELETE", schema: "public", table: "room_boards" },
+        () => void loadBoards()
       )
       .subscribe((status) => {
         if (status === "SUBSCRIBED") void loadAll();
@@ -171,13 +220,14 @@ export function useRoom(code: string) {
       clearInterval(poll);
       supabase.removeChannel(channel);
     };
-  }, [code, loadAll, loadPlayers, loadSubs, loadVotes]);
+  }, [code, loadAll, loadPlayers, loadSubs, loadRatings, loadBoards]);
 
   return {
     room,
     players,
     submissions,
-    votes,
+    ratings,
+    boards,
     loading,
     notFound,
     error,

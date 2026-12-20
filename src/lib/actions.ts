@@ -1,19 +1,25 @@
 import { supabase } from "./supabase";
 import { MOCK_IMAGES } from "./mock";
-import { genRoomCode, randomColor, uid } from "./utils";
+import { activeBoards, parsePinterestBoard } from "./pinterest";
+import { genRoomCode, randomColor, seededOrder, shuffle, uid } from "./utils";
 import {
   DEFAULT_SETTINGS,
-  POINTS_PER_VOTE,
-  type HistoryEntry,
+  MAX_HEARTS,
+  MIN_HEARTS,
   type Player,
   type Room,
+  type RoomBoard,
   type RoomSettings,
+  type StickerPreset,
   type Submission,
   type TrackResult,
-  type Vote,
 } from "@/types/game";
 
 export const MAX_PLAYERS = 12;
+/** How many used image URLs a room remembers (across games) */
+const USED_IMAGES_CAP = 400;
+
+const IN_GAME = ["SUBMISSION", "VOTING", "ROUND_RESULTS"] as const;
 
 function ok(res: { error: { message: string } | null }) {
   if (res.error) throw new Error(res.error.message);
@@ -23,6 +29,8 @@ const endsAt = (s: RoomSettings) =>
   s.submitSeconds > 0
     ? new Date(Date.now() + s.submitSeconds * 1000).toISOString()
     : null;
+
+const nowIso = () => new Date().toISOString();
 
 /* ------------------------------ Lobby ------------------------------ */
 
@@ -43,6 +51,7 @@ export async function createRoom(name: string) {
         room_code: code,
         name: name.trim().slice(0, 16),
         color: randomColor(),
+        active: true,
       })
     );
     return { code, playerId };
@@ -50,8 +59,14 @@ export async function createRoom(name: string) {
   throw new Error("Could not create a room. Please try again.");
 }
 
+/**
+ * Join, or REjoin: if this browser already has a player in the room
+ * (saved in localStorage), that same player row comes back to life with
+ * its color, submissions and ratings intact.
+ */
 export async function joinRoom(code: string, name: string, existingId?: string) {
   const roomCode = code.trim().toUpperCase();
+  const cleanName = name.trim().slice(0, 16);
   const { data: room, error } = await supabase
     .from("rooms")
     .select("code")
@@ -60,13 +75,30 @@ export async function joinRoom(code: string, name: string, existingId?: string) 
   if (error) throw new Error(error.message);
   if (!room) throw new Error("Room not found. Check the code and try again.");
 
+  if (existingId) {
+    const { data: mine } = await supabase
+      .from("players")
+      .select("id")
+      .eq("id", existingId)
+      .eq("room_code", roomCode)
+      .maybeSingle();
+    if (mine) {
+      ok(
+        await supabase
+          .from("players")
+          .update({ name: cleanName, active: true, left_at: null })
+          .eq("id", existingId)
+      );
+      return { code: roomCode, playerId: existingId, rejoined: true };
+    }
+  }
+
   const { count } = await supabase
     .from("players")
     .select("id", { count: "exact", head: true })
-    .eq("room_code", roomCode);
-  if ((count ?? 0) >= MAX_PLAYERS && !existingId) {
-    throw new Error("This room is full.");
-  }
+    .eq("room_code", roomCode)
+    .eq("active", true);
+  if ((count ?? 0) >= MAX_PLAYERS) throw new Error("This room is full.");
 
   const playerId = existingId ?? uid();
   ok(
@@ -74,93 +106,176 @@ export async function joinRoom(code: string, name: string, existingId?: string) 
       {
         id: playerId,
         room_code: roomCode,
-        name: name.trim().slice(0, 16),
+        name: cleanName,
         color: randomColor(),
+        active: true,
+        left_at: null,
       },
       { onConflict: "id" }
     )
   );
-  return { code: roomCode, playerId };
+  return { code: roomCode, playerId, rejoined: false };
 }
 
 export async function updateSettings(code: string, settings: RoomSettings) {
   ok(await supabase.from("rooms").update({ settings }).eq("code", code));
 }
 
+/** Host removes someone for good (their row is deleted, unlike leaving) */
 export async function kickPlayer(playerId: string) {
   ok(await supabase.from("players").delete().eq("id", playerId));
 }
 
-/** Remove yourself; if you were host, the longest-standing player becomes host */
-export async function leaveRoom(code: string, playerId: string) {
-  const { data: room } = await supabase
-    .from("rooms")
-    .select("host_id")
-    .eq("code", code)
-    .maybeSingle();
-  ok(await supabase.from("players").delete().eq("id", playerId));
-  if (!room || room.host_id !== playerId) return;
-  const { data: rest } = await supabase
-    .from("players")
-    .select("id")
-    .eq("room_code", code)
-    .order("joined_at", { ascending: true })
-    .limit(1);
-  if (rest && rest.length) {
-    ok(await supabase.from("rooms").update({ host_id: rest[0].id }).eq("code", code));
-  } else {
-    await supabase.from("rooms").delete().eq("code", code);
+export async function setPlayerActive(playerId: string, active: boolean) {
+  ok(
+    await supabase
+      .from("players")
+      .update({ active, left_at: active ? null : nowIso() })
+      .eq("id", playerId)
+  );
+}
+
+/**
+ * Take over as host from a host who has gone offline. Compare-and-swap on the
+ * old host id, so if several clients try at once only the first one wins.
+ */
+export async function claimHost(code: string, staleHostId: string, newHostId: string) {
+  ok(
+    await supabase
+      .from("rooms")
+      .update({ host_id: newHostId })
+      .eq("code", code)
+      .eq("host_id", staleHostId)
+  );
+}
+
+/**
+ * Leave the room but keep your data, so you can rejoin later with the same
+ * code. If you were host, the longest-standing active player takes over.
+ * If that leaves fewer than 2 active players mid-game, the game ends.
+ */
+export async function leaveRoom(room: Room, playerId: string, players: Player[]) {
+  await setPlayerActive(playerId, false);
+  void toggleSkipVote(room.code, playerId, false).catch(() => {});
+
+  const others = players
+    .filter((p) => p.active && p.id !== playerId)
+    .sort((a, b) => a.joined_at.localeCompare(b.joined_at));
+
+  if (room.host_id === playerId && others.length) {
+    await claimHost(room.code, playerId, others[0].id);
   }
+  if ((IN_GAME as readonly string[]).includes(room.phase) && others.length < 2) {
+    await endGame(room, "Not enough players left, so the game ended early.");
+  }
+}
+
+/* ------------------------------ Boards ------------------------------ */
+
+export async function addBoard(code: string, playerId: string, raw: string) {
+  const parsed = parsePinterestBoard(raw);
+  if (!parsed) {
+    throw new Error(
+      "That doesn't look like a Pinterest board link. Use one like pinterest.com/user/board/"
+    );
+  }
+  const { error } = await supabase.from("room_boards").insert({
+    room_code: code,
+    url: parsed.url,
+    rss_url: parsed.rssUrl,
+    label: parsed.label,
+    added_by: playerId,
+    enabled: true,
+  });
+  if (error) {
+    if (error.code === "23505") throw new Error("That board is already in the pool.");
+    throw new Error(error.message);
+  }
+}
+
+export async function setBoardEnabled(boardId: string, enabled: boolean) {
+  ok(await supabase.from("room_boards").update({ enabled }).eq("id", boardId));
+}
+
+export async function removeBoard(boardId: string) {
+  ok(await supabase.from("room_boards").delete().eq("id", boardId));
 }
 
 /* ------------------------------ Images ------------------------------ */
 
+interface PickedImage {
+  url: string;
+  /** used_images to save on the room after showing this image */
+  used: string[];
+}
+
+/**
+ * Pick the next photo. Priority: the room's active Pinterest boards, then the
+ * host's pasted image list, then the vibe feed. Images already shown in this
+ * room are skipped until the whole pool has been used once.
+ */
 export async function fetchImage(
-  settings: RoomSettings,
-  exclude: (string | null)[]
-): Promise<string> {
-  const skip = exclude.filter((x): x is string => Boolean(x));
+  room: Room,
+  boards: RoomBoard[],
+  players: Player[]
+): Promise<PickedImage> {
+  const settings = room.settings;
+  const used = [...room.used_images];
+  if (room.image_url && !used.includes(room.image_url)) used.push(room.image_url);
+  const skip = new Set(used);
+  const remember = (url: string, exhausted: boolean): PickedImage => ({
+    url,
+    used: exhausted ? [url] : [...used, url].slice(-USED_IMAGES_CAP),
+  });
+
+  const feeds = activeBoards(boards, players).map((b) => b.rss_url);
   const pool = (settings.customPool ?? []).filter(Boolean);
-  if (pool.length) {
-    const fresh = pool.filter((u) => !skip.includes(u));
-    const list = fresh.length ? fresh : pool;
-    return list[Math.floor(Math.random() * list.length)];
+
+  if (!feeds.length && pool.length) {
+    const fresh = shuffle(pool).find((u) => !skip.has(u));
+    return fresh ? remember(fresh, false) : remember(shuffle(pool)[0], true);
   }
+
   try {
-    const qs = new URLSearchParams({
-      vibe: settings.vibe,
-      exclude: skip.slice(-15).join("|"),
+    const res = await fetch("/api/images/random", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      cache: "no-store",
+      body: JSON.stringify({ boards: feeds, vibe: settings.vibe, exclude: used }),
     });
-    const res = await fetch(`/api/images/random?${qs.toString()}`);
     const json = await res.json();
-    if (json.url) return json.url as string;
+    if (json.url) return remember(json.url as string, Boolean(json.exhausted));
   } catch {
     /* fall through to built-in */
   }
-  return MOCK_IMAGES[Math.floor(Math.random() * MOCK_IMAGES.length)];
+  const fresh = shuffle(MOCK_IMAGES).find((u) => !skip.has(u));
+  return fresh ? remember(fresh, false) : remember(shuffle(MOCK_IMAGES)[0], true);
 }
-
-const usedImages = (room: Room) => [
-  room.image_url,
-  ...room.history.map((h) => h.image_url),
-];
 
 /* ------------------------------ Game flow ------------------------------ */
 
-export async function startGame(room: Room) {
-  const image = await fetchImage(room.settings, []);
+const freshRound = {
+  skips_used: 0,
+  skip_votes: [] as string[],
+  story_order: [] as string[],
+  current_story_index: 0,
+};
+
+export async function startGame(room: Room, boards: RoomBoard[], players: Player[]) {
+  const img = await fetchImage(room, boards, players);
   ok(await supabase.from("submissions").delete().eq("room_code", room.code));
-  ok(await supabase.from("votes").delete().eq("room_code", room.code));
-  ok(await supabase.from("players").update({ score: 0 }).eq("room_code", room.code));
+  ok(await supabase.from("ratings").delete().eq("room_code", room.code));
   ok(
     await supabase
       .from("rooms")
       .update({
+        ...freshRound,
         phase: "SUBMISSION",
         round: 1,
-        image_url: image,
-        skips_used: 0,
+        image_url: img.url,
+        used_images: img.used,
         history: [],
+        ended_reason: null,
         phase_ends_at: endsAt(room.settings),
       })
       .eq("code", room.code)
@@ -168,11 +283,17 @@ export async function startGame(room: Room) {
   );
 }
 
-export async function rerollImage(room: Room) {
+/** Add or remove my "skip this photo" vote (atomic, see toggle_skip_vote in SQL) */
+export async function toggleSkipVote(code: string, playerId: string, on: boolean) {
+  ok(await supabase.rpc("toggle_skip_vote", { p_code: code, p_player: playerId, p_on: on }));
+}
+
+/** Host: swap the photo once enough players voted to skip */
+export async function rerollImage(room: Room, boards: RoomBoard[], players: Player[]) {
   const limit = room.settings.skips;
   if (limit === 0) throw new Error("Skipping is disabled in this room.");
   if (limit > 0 && room.skips_used >= limit) throw new Error("No skips left.");
-  const image = await fetchImage(room.settings, usedImages(room));
+  const img = await fetchImage(room, boards, players);
   // New photo = everyone starts this round's picks over
   ok(
     await supabase
@@ -181,24 +302,28 @@ export async function rerollImage(room: Room) {
       .eq("room_code", room.code)
       .eq("round", room.round)
   );
-  ok(
-    await supabase
-      .from("rooms")
-      .update({
-        image_url: image,
-        skips_used: room.skips_used + 1,
-        phase_ends_at: endsAt(room.settings),
-      })
-      .eq("code", room.code)
-      .eq("phase", "SUBMISSION")
-  );
+  let q = supabase
+    .from("rooms")
+    .update({
+      image_url: img.url,
+      used_images: img.used,
+      skips_used: room.skips_used + 1,
+      skip_votes: [],
+      phase_ends_at: endsAt(room.settings),
+    })
+    .eq("code", room.code)
+    .eq("round", room.round)
+    .eq("phase", "SUBMISSION");
+  if (room.image_url) q = q.eq("image_url", room.image_url); // only one reroll per photo
+  ok(await q);
 }
 
 export async function submitSong(
   room: Room,
   playerId: string,
   track: TrackResult,
-  startSec: number
+  startSec: number,
+  sticker: StickerPreset
 ) {
   ok(
     await supabase.from("submissions").upsert(
@@ -212,6 +337,7 @@ export async function submitSong(
         thumbnail: track.thumbnail,
         duration_sec: track.durationSec,
         start_sec: startSec,
+        sticker,
       },
       { onConflict: "room_code,round,player_id" }
     )
@@ -229,102 +355,68 @@ export async function withdrawSong(room: Room, playerId: string) {
   );
 }
 
-/** Host: SUBMISSION -> VOTING (or straight to results if there's nothing to vote on) */
-export async function advanceFromSubmission(
-  room: Room,
-  players: Player[],
-  subs: Submission[]
-) {
-  if (subs.length < 2) {
-    await finishRound(room, players, subs, []);
-    return;
-  }
+/** Host: SUBMISSION -> VOTING, playing the stories one by one in a shared order */
+export async function advanceFromSubmission(room: Room, subs: Submission[]) {
+  const roundSubs = subs.filter((s) => s.round === room.round);
+  const order = seededOrder(roundSubs, `${room.code}-${room.round}`).map((s) => s.id);
   ok(
     await supabase
       .from("rooms")
-      .update({ phase: "VOTING", phase_ends_at: null })
+      .update(
+        order.length
+          ? { phase: "VOTING", story_order: order, current_story_index: 0, phase_ends_at: null }
+          : { phase: "ROUND_RESULTS", story_order: [], phase_ends_at: null }
+      )
       .eq("code", room.code)
       .eq("round", room.round)
       .eq("phase", "SUBMISSION")
   );
 }
 
-export async function castVote(room: Room, voterId: string, submissionId: string) {
+export async function rateStory(
+  room: Room,
+  sub: Submission,
+  raterId: string,
+  hearts: number
+) {
+  if (sub.player_id === raterId) throw new Error("You can't rate your own story.");
+  const h = Math.round(hearts);
+  if (h < MIN_HEARTS || h > MAX_HEARTS) throw new Error("Pick 1 to 10 hearts.");
   ok(
-    await supabase.from("votes").upsert(
+    await supabase.from("ratings").upsert(
       {
         room_code: room.code,
         round: room.round,
-        voter_id: voterId,
-        submission_id: submissionId,
+        submission_id: sub.id,
+        author_id: sub.player_id,
+        rater_id: raterId,
+        hearts: h,
       },
-      { onConflict: "room_code,round,voter_id" }
+      { onConflict: "submission_id,rater_id" }
     )
   );
 }
 
-/** Host: tally votes, award points, save the winner for the recap, show results */
-export async function finishRound(
-  room: Room,
-  players: Player[],
-  subs: Submission[],
-  votes: Vote[]
-) {
-  const byId = new Map(subs.map((s) => [s.id, s]));
-  const tally = new Map<string, number>(); // owner player id -> votes
-  for (const v of votes) {
-    const s = byId.get(v.submission_id);
-    if (!s || s.player_id === v.voter_id) continue;
-    tally.set(s.player_id, (tally.get(s.player_id) ?? 0) + 1);
-  }
-
-  const ranked = [...subs].sort(
-    (a, b) =>
-      (tally.get(b.player_id) ?? 0) - (tally.get(a.player_id) ?? 0) ||
-      a.created_at.localeCompare(b.created_at)
-  );
-  const winner = ranked[0];
-
-  const history: HistoryEntry[] = [...room.history];
-  if (winner && room.image_url) {
-    history.push({
-      round: room.round,
-      image_url: room.image_url,
-      winner_name: players.find((p) => p.id === winner.player_id)?.name ?? "Player",
-      votes: tally.get(winner.player_id) ?? 0,
-      video_id: winner.video_id,
-      title: winner.title,
-      artist: winner.artist,
-      thumbnail: winner.thumbnail,
-      start_sec: winner.start_sec,
-      snippet_seconds: room.settings.snippetSeconds,
-    });
-  }
-
-  // The phase guard makes sure points are only ever awarded once per round
-  const { data, error } = await supabase
-    .from("rooms")
-    .update({ phase: "ROUND_RESULTS", history, phase_ends_at: null })
-    .eq("code", room.code)
-    .eq("round", room.round)
-    .in("phase", ["SUBMISSION", "VOTING"])
-    .select("code");
-  if (error) throw new Error(error.message);
-  if (!data || data.length === 0) return;
-
-  await Promise.all(
-    players
-      .filter((p) => (tally.get(p.id) ?? 0) > 0)
-      .map((p) =>
-        supabase
-          .from("players")
-          .update({ score: p.score + (tally.get(p.id) ?? 0) * POINTS_PER_VOTE })
-          .eq("id", p.id)
+/** Host: next story, or the round recap after the last one */
+export async function advanceStory(room: Room) {
+  const idx = room.current_story_index;
+  const more = idx + 1 < room.story_order.length;
+  ok(
+    await supabase
+      .from("rooms")
+      .update(
+        more
+          ? { current_story_index: idx + 1 }
+          : { phase: "ROUND_RESULTS", phase_ends_at: null }
       )
+      .eq("code", room.code)
+      .eq("round", room.round)
+      .eq("phase", "VOTING")
+      .eq("current_story_index", idx)
   );
 }
 
-export async function nextRound(room: Room) {
+export async function nextRound(room: Room, boards: RoomBoard[], players: Player[]) {
   if (room.round >= room.settings.rounds) {
     ok(
       await supabase
@@ -335,15 +427,16 @@ export async function nextRound(room: Room) {
     );
     return;
   }
-  const image = await fetchImage(room.settings, usedImages(room));
+  const img = await fetchImage(room, boards, players);
   ok(
     await supabase
       .from("rooms")
       .update({
+        ...freshRound,
         phase: "SUBMISSION",
         round: room.round + 1,
-        image_url: image,
-        skips_used: 0,
+        image_url: img.url,
+        used_images: img.used,
         phase_ends_at: endsAt(room.settings),
       })
       .eq("code", room.code)
@@ -352,20 +445,32 @@ export async function nextRound(room: Room) {
   );
 }
 
+/** End the game right away (e.g. only one player left) and go to the final reveal */
+export async function endGame(room: Room, reason: string) {
+  ok(
+    await supabase
+      .from("rooms")
+      .update({ phase: "GAME_OVER", phase_ends_at: null, ended_reason: reason })
+      .eq("code", room.code)
+      .in("phase", [...IN_GAME])
+  );
+}
+
 export async function playAgain(room: Room) {
   ok(await supabase.from("submissions").delete().eq("room_code", room.code));
-  ok(await supabase.from("votes").delete().eq("room_code", room.code));
-  ok(await supabase.from("players").update({ score: 0 }).eq("room_code", room.code));
+  ok(await supabase.from("ratings").delete().eq("room_code", room.code));
   ok(
     await supabase
       .from("rooms")
       .update({
+        ...freshRound,
         phase: "LOBBY",
         round: 0,
         image_url: null,
-        skips_used: 0,
         history: [],
+        ended_reason: null,
         phase_ends_at: null,
+        // used_images is kept on purpose: the next game won't repeat photos
       })
       .eq("code", room.code)
   );

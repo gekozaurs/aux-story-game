@@ -3,10 +3,152 @@
 import { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { QRCodeSVG } from "qrcode.react";
-import { Check, Copy, Link2, Loader2, Maximize2, Play, X } from "lucide-react";
-import type { Player, Room, RoomSettings, Vibe } from "@/types/game";
-import { kickPlayer, startGame, updateSettings } from "@/lib/actions";
+import { Check, Copy, Link2, Loader2, Maximize2, Play, Plus, Trash2, X } from "lucide-react";
+import {
+  MAX_BOARDS,
+  type Player,
+  type Room,
+  type RoomBoard,
+  type RoomSettings,
+  type Vibe,
+} from "@/types/game";
+import {
+  addBoard,
+  kickPlayer,
+  removeBoard,
+  setBoardEnabled,
+  startGame,
+  updateSettings,
+} from "@/lib/actions";
+import { activeBoards } from "@/lib/pinterest";
 import PlayerList from "./PlayerList";
+
+/** Shared Pinterest boards: anyone in the lobby can add (max 5) and tick them on/off */
+function BoardsPanel({
+  room,
+  me,
+  players,
+  boards,
+  isHost,
+}: {
+  room: Room;
+  me: Player;
+  players: Player[];
+  boards: RoomBoard[];
+  isHost: boolean;
+}) {
+  const [url, setUrl] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const live = new Set(activeBoards(boards, players).map((b) => b.id));
+  const full = boards.length >= MAX_BOARDS;
+
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await fn();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const add = () =>
+    run(async () => {
+      await addBoard(room.code, me.id, url);
+      setUrl("");
+    });
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex items-center justify-between">
+        <span className="text-xs font-semibold uppercase tracking-widest text-white/50">
+          Pinterest boards
+        </span>
+        <span className="text-xs tabular-nums text-white/50">
+          {boards.length} / {MAX_BOARDS}
+        </span>
+      </div>
+
+      <div className="flex gap-2">
+        <input
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && url.trim() && !full && void add()}
+          disabled={busy || full}
+          placeholder={full ? "Board limit reached" : "pinterest.com/user/board/"}
+          className="min-w-0 flex-1 rounded-xl bg-black/40 px-3 py-2.5 text-base outline-none placeholder:text-white/30 focus:ring-1 focus:ring-white/30 disabled:opacity-50"
+        />
+        <button
+          onClick={add}
+          disabled={busy || full || !url.trim()}
+          className="flex items-center gap-1 rounded-xl bg-white/10 px-3 text-sm font-medium hover:bg-white/20 disabled:opacity-40"
+        >
+          {busy ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />} Add
+        </button>
+      </div>
+
+      {boards.length > 0 && (
+        <ul className="flex flex-col gap-1.5">
+          {boards.map((b) => {
+            const owner = players.find((p) => p.id === b.added_by);
+            const ownerGone = !owner || !owner.active;
+            return (
+              <li
+                key={b.id}
+                className={`flex items-center gap-2.5 rounded-xl bg-white/5 px-3 py-2 ${
+                  live.has(b.id) ? "ring-1 ring-pink-400/50" : ""
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={b.enabled}
+                  disabled={ownerGone}
+                  onChange={(e) => void run(() => setBoardEnabled(b.id, e.target.checked))}
+                  className="h-4 w-4 shrink-0 accent-pink-500"
+                  aria-label={`Use ${b.label}`}
+                />
+                <div className="min-w-0 flex-1">
+                  <a
+                    href={b.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="block truncate text-sm font-medium hover:underline"
+                  >
+                    {b.label}
+                  </a>
+                  <p className="truncate text-[11px] text-white/45">
+                    {ownerGone
+                      ? "Owner left, so this board is not used"
+                      : `Added by ${owner.id === me.id ? "you" : owner.name}`}
+                    {live.has(b.id) && <span className="text-pink-300"> · in use</span>}
+                  </p>
+                </div>
+                {(b.added_by === me.id || isHost) && (
+                  <button
+                    onClick={() => void run(() => removeBoard(b.id))}
+                    aria-label={`Remove ${b.label}`}
+                    className="rounded-full p-1.5 text-white/40 transition hover:bg-red-500/20 hover:text-red-300"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      <p className="text-xs text-white/40">
+        Pins from every ticked board are pooled together and replace the default photos.
+        Untick them all to go back to the default vibes.
+      </p>
+      {error && <p className="text-xs text-red-300">{error}</p>}
+    </div>
+  );
+}
 
 function Segmented<T extends string | number>({
   value,
@@ -67,11 +209,14 @@ interface Props {
   room: Room;
   me: Player;
   players: Player[];
+  boards: RoomBoard[];
   isHost: boolean;
 }
 
-export default function Lobby({ room, me, players, isHost }: Props) {
+export default function Lobby({ room, me, players, boards, isHost }: Props) {
   const s = room.settings;
+  const boardsOn = activeBoards(boards, players).length > 0;
+  const activeCount = players.filter((p) => p.active).length;
   const [copied, setCopied] = useState<"code" | "link" | null>(null);
   const [qrOpen, setQrOpen] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -108,7 +253,7 @@ export default function Lobby({ room, me, players, isHost }: Props) {
     setStarting(true);
     setError(null);
     try {
-      await startGame(room);
+      await startGame(room, boards, players);
     } catch (e) {
       setError((e as Error).message);
       setStarting(false);
@@ -158,7 +303,7 @@ export default function Lobby({ room, me, players, isHost }: Props) {
 
         <div>
           <h3 className="mb-2 text-sm font-semibold text-white/70">
-            Players ({players.length})
+            Players ({activeCount})
           </h3>
           <PlayerList
             players={players}
@@ -176,7 +321,9 @@ export default function Lobby({ room, me, players, isHost }: Props) {
           <div className="flex items-center justify-between">
             <h2 className="text-lg font-semibold">Game settings</h2>
             {!isHost && (
-              <span className="text-xs text-white/50">Only the host can change these</span>
+              <span className="text-xs text-white/50">
+                Only the host can change these (anyone can add boards)
+              </span>
             )}
           </div>
 
@@ -229,19 +376,44 @@ export default function Lobby({ room, me, players, isHost }: Props) {
             />
           </Row>
 
-          <Row label="Image vibe">
+          <Row label="Anonymous mode">
             <Segmented
-              value={s.vibe}
+              value={s.anonymous ? "on" : "off"}
               disabled={!isHost}
-              onChange={(v) => patch({ vibe: v })}
-              options={VIBES}
+              onChange={(v) => patch({ anonymous: v === "on" })}
+              options={[
+                { label: "Off", value: "off" },
+                { label: "On", value: "on" },
+              ]}
             />
-            {s.customPool.length > 0 && (
-              <p className="text-xs text-white/50">
-                Your custom image pool is on, so it overrides the vibe.
+            <p className="text-xs text-white/40">
+              Hide who made each story until the final reveal.
+            </p>
+          </Row>
+
+          <Row label="Image vibe">
+            <div className={boardsOn ? "pointer-events-none opacity-40 grayscale" : ""}>
+              <Segmented
+                value={s.vibe}
+                disabled={!isHost || boardsOn}
+                onChange={(v) => patch({ vibe: v })}
+                options={VIBES}
+              />
+            </div>
+            {boardsOn ? (
+              <p className="text-xs text-pink-300/80">
+                Custom Pinterest boards are on, so the vibes are turned off.
               </p>
+            ) : (
+              s.customPool.length > 0 && (
+                <p className="text-xs text-white/50">
+                  Your custom image pool is on, so it overrides the vibe.
+                </p>
+              )
             )}
           </Row>
+
+          <BoardsPanel room={room} me={me} players={players} boards={boards} isHost={isHost} />
 
           <details className="rounded-2xl bg-white/5 p-3">
             <summary className="cursor-pointer text-sm font-medium text-white/80">
@@ -279,7 +451,7 @@ export default function Lobby({ room, me, players, isHost }: Props) {
               {starting ? <Loader2 className="animate-spin" /> : <Play fill="white" />}
               Start game
             </button>
-            {players.length < 2 && (
+            {activeCount < 2 && (
               <p className="text-center text-xs text-white/50">
                 You need at least 2 players for voting. You can still start alone to test.
               </p>

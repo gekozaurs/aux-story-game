@@ -47,6 +47,21 @@ export function seededOrder<T extends { id: string }>(
   return [...items].sort((a, b) => hash(a.id + seed) - hash(b.id + seed));
 }
 
+/** Unbiased in-place Fisher-Yates shuffle (returns a new array) */
+export function shuffle<T>(items: readonly T[]): T[] {
+  const a = [...items];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+/** Votes needed to skip a photo: 2/3 of active players, rounded up (2 of 2, 2 of 3, 3 of 4) */
+export function skipThreshold(activeCount: number) {
+  return Math.max(1, Math.ceil((activeCount * 2) / 3));
+}
+
 export function fmtTime(sec: number) {
   const s = Math.max(0, Math.floor(sec));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;

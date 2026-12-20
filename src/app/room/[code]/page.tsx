@@ -1,13 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import { Loader2, LogOut, Music2 } from "lucide-react";
 import { useRoom } from "@/hooks/useRoom";
 import { useHostAutomation } from "@/hooks/useHostAutomation";
-import { joinRoom, leaveRoom } from "@/lib/actions";
+import { useHostFailover } from "@/hooks/useHostFailover";
+import { joinRoom, leaveRoom, setPlayerActive } from "@/lib/actions";
 import { nameKey, playerKey } from "@/lib/utils";
 import Lobby from "@/components/Lobby";
 import SubmissionPhase from "@/components/Submission";
@@ -88,7 +89,8 @@ export default function RoomPage() {
   const params = useParams<{ code: string }>();
   const code = String(params.code ?? "").toUpperCase();
   const router = useRouter();
-  const { room, players, submissions, votes, loading, notFound, refresh } = useRoom(code);
+  const { room, players, submissions, ratings, boards, loading, notFound, refresh } =
+    useRoom(code);
 
   const [meId, setMeId] = useState<string | null>(() =>
     typeof window === "undefined" ? null : localStorage.getItem(playerKey(code))
@@ -99,17 +101,35 @@ export default function RoomPage() {
   if (me && !wasIn) setWasIn(true);
   const isHost = Boolean(room && me && room.host_id === me.id);
 
-  useHostAutomation({ room, players, submissions, votes, enabled: isHost });
+  const online = useHostFailover({ code, room, players, meId, enabled: Boolean(me) });
+  useHostAutomation({
+    room,
+    players,
+    submissions,
+    ratings,
+    boards,
+    online,
+    enabled: isHost,
+  });
+
+  // Back after closing the tab or dropping offline: pick up where you left off
+  const leaving = useRef(false);
+  const meInactive = Boolean(me && !me.active);
+  useEffect(() => {
+    if (!meInactive || !meId || leaving.current) return;
+    setPlayerActive(meId, true).catch(() => {});
+  }, [meInactive, meId]);
 
   const leave = async () => {
-    if (!meId) return;
-    if (!window.confirm("Leave this room?")) return;
+    if (!meId || !room) return;
+    if (!window.confirm("Leave this room? You can rejoin later with the same code.")) return;
+    leaving.current = true;
     try {
-      await leaveRoom(code, meId);
+      await leaveRoom(room, meId, players);
     } catch {
       /* leaving anyway */
     }
-    localStorage.removeItem(playerKey(code));
+    // The player id stays in localStorage so rejoining restores your progress
     router.push("/");
   };
 
@@ -185,14 +205,14 @@ export default function RoomPage() {
 
       <AnimatePresence mode="wait">
         <motion.div
-          key={`${room.phase}-${room.round}-${room.image_url}`}
+          key={`${room.phase}-${room.round}-${room.phase === "VOTING" ? "" : room.image_url}`}
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.25 }}
         >
           {room.phase === "LOBBY" && (
-            <Lobby room={room} me={me} players={players} isHost={isHost} />
+            <Lobby room={room} me={me} players={players} boards={boards} isHost={isHost} />
           )}
           {room.phase === "SUBMISSION" && (
             <SubmissionPhase
@@ -209,7 +229,7 @@ export default function RoomPage() {
               me={me}
               players={players}
               submissions={submissions}
-              votes={votes}
+              ratings={ratings}
               isHost={isHost}
             />
           )}
@@ -219,12 +239,19 @@ export default function RoomPage() {
               me={me}
               players={players}
               submissions={submissions}
-              votes={votes}
+              boards={boards}
               isHost={isHost}
             />
           )}
           {room.phase === "GAME_OVER" && (
-            <GameOver room={room} me={me} players={players} isHost={isHost} />
+            <GameOver
+              room={room}
+              me={me}
+              players={players}
+              submissions={submissions}
+              ratings={ratings}
+              isHost={isHost}
+            />
           )}
         </motion.div>
       </AnimatePresence>

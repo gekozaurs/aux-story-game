@@ -2,14 +2,21 @@
 
 import { useEffect, useState } from "react";
 import { Loader2, Lock, RefreshCw, Search, SkipForward, Unlock } from "lucide-react";
-import type { Player, Room, Submission, TrackResult } from "@/types/game";
+import {
+  STICKER_PRESETS,
+  type Player,
+  type Room,
+  type StickerPreset,
+  type Submission,
+  type TrackResult,
+} from "@/types/game";
 import {
   advanceFromSubmission,
-  rerollImage,
   submitSong,
+  toggleSkipVote,
   withdrawSong,
 } from "@/lib/actions";
-import { fmtTime } from "@/lib/utils";
+import { fmtTime, skipThreshold } from "@/lib/utils";
 import StoryPlayer from "./StoryPlayer";
 import Scrubber from "./Scrubber";
 import Timer from "./Timer";
@@ -36,7 +43,8 @@ export default function SubmissionPhase({
   const roundSubs = submissions.filter((s) => s.round === room.round);
   const mine = roundSubs.find((s) => s.player_id === me.id);
   const lockedIds = new Set(roundSubs.map((s) => s.player_id));
-  const lockedCount = players.filter((p) => lockedIds.has(p.id)).length;
+  const active = players.filter((p) => p.active);
+  const lockedCount = active.filter((p) => lockedIds.has(p.id)).length;
 
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<TrackResult[]>([]);
@@ -45,6 +53,7 @@ export default function SubmissionPhase({
   const [selected, setSelected] = useState<TrackResult | null>(null);
   const [startSec, setStartSec] = useState(0);
   const [previewStart, setPreviewStart] = useState(0);
+  const [sticker, setSticker] = useState<StickerPreset>(mine?.sticker ?? "vinyl");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -97,6 +106,10 @@ export default function SubmissionPhase({
   };
 
   const skipsLeft = room.settings.skips < 0 ? Infinity : room.settings.skips - room.skips_used;
+  // Skipping the photo is a vote: it needs 2/3 of the active players
+  const skipVoters = room.skip_votes.filter((id) => active.some((p) => p.id === id));
+  const iVotedSkip = skipVoters.includes(me.id);
+  const skipNeeded = skipThreshold(active.length);
 
   const storyTrack = mine
     ? { videoId: mine.video_id, title: mine.title, artist: mine.artist, thumbnail: mine.thumbnail }
@@ -118,7 +131,30 @@ export default function SubmissionPhase({
           startSec={mine ? mine.start_sec : previewStart}
           snippetSec={snippet}
           label="Your Story"
+          sticker={mine ? mine.sticker : sticker}
         />
+        <div className="w-full max-w-[380px]">
+          <p className="mb-1.5 text-center text-xs font-semibold uppercase tracking-widest text-white/50">
+            Music sticker
+          </p>
+          <div className="grid grid-cols-4 gap-1.5">
+            {STICKER_PRESETS.map((o) => {
+              const on = (mine ? mine.sticker : sticker) === o.value;
+              return (
+                <button
+                  key={o.value}
+                  disabled={Boolean(mine)}
+                  onClick={() => setSticker(o.value)}
+                  className={`rounded-xl px-1.5 py-2 text-xs font-medium transition ${
+                    on ? "ig-gradient text-white shadow-lg" : "bg-white/10 text-white/70 hover:bg-white/15"
+                  } ${mine && !on ? "opacity-40" : ""}`}
+                >
+                  {o.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </div>
 
       <div className="flex min-w-0 flex-col gap-4">
@@ -133,12 +169,18 @@ export default function SubmissionPhase({
             {room.settings.skips !== 0 && (
               <button
                 disabled={busy || skipsLeft <= 0}
-                onClick={() => run(() => rerollImage(room))}
-                className="glass flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm text-white/80 transition hover:bg-white/10 disabled:opacity-40"
+                onClick={() => run(() => toggleSkipVote(room.code, me.id, !iVotedSkip))}
+                title={
+                  Number.isFinite(skipsLeft) ? `${skipsLeft} skip${skipsLeft === 1 ? "" : "s"} left this round` : undefined
+                }
+                className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm transition disabled:opacity-40 ${
+                  iVotedSkip
+                    ? "bg-pink-500/25 text-pink-200 ring-1 ring-pink-400/60"
+                    : "glass text-white/80 hover:bg-white/10"
+                }`}
               >
                 <RefreshCw size={14} />
-                Skip photo
-                {Number.isFinite(skipsLeft) ? ` (${skipsLeft} left)` : ""}
+                {iVotedSkip ? "Voted to skip" : "Skip photo"} ({skipVoters.length}/{skipNeeded})
               </button>
             )}
             <Timer endsAt={room.phase_ends_at} />
@@ -240,7 +282,7 @@ export default function SubmissionPhase({
             <button
               disabled={!selected || busy}
               onClick={() =>
-                selected && run(() => submitSong(room, me.id, selected, startSec))
+                selected && run(() => submitSong(room, me.id, selected, startSec, sticker))
               }
               className="ig-gradient flex items-center justify-center gap-2 rounded-2xl py-3.5 text-base font-bold shadow-xl transition hover:brightness-110 disabled:opacity-40"
             >
@@ -257,11 +299,11 @@ export default function SubmissionPhase({
         <div>
           <div className="mb-2 flex items-center justify-between text-sm">
             <span className="font-semibold text-white/70">
-              {lockedCount} / {players.length} locked in
+              {lockedCount} / {active.length} locked in
             </span>
             {isHost && (
               <button
-                onClick={() => run(() => advanceFromSubmission(room, players, roundSubs))}
+                onClick={() => run(() => advanceFromSubmission(room, roundSubs))}
                 className="flex items-center gap-1 text-xs text-white/50 hover:text-white"
               >
                 <SkipForward size={12} /> Skip ahead

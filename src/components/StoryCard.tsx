@@ -7,6 +7,7 @@ import {
   MoreHorizontal,
   Pause,
   Play,
+  RotateCcw,
   Send,
   User,
   Volume2,
@@ -14,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import MusicSticker from "./MusicSticker";
+import type { StickerPreset } from "@/types/game";
 
 interface Props {
   imageUrl: string | null;
@@ -31,6 +33,11 @@ interface Props {
   onTogglePlay: () => void;
   onToggleMute: () => void;
   onTap: () => void;
+  /** Restart the snippet from its start */
+  onReplay?: () => void;
+  sticker?: StickerPreset;
+  /** Rendered on top of the photo (e.g. floating reactions) */
+  overlay?: React.ReactNode;
 }
 
 /** A realistic 9:16 Instagram Story frame. Purely presentational. */
@@ -50,6 +57,9 @@ export default function StoryCard({
   onTogglePlay,
   onToggleMute,
   onTap,
+  onReplay,
+  sticker = "pill",
+  overlay,
 }: Props) {
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const failed = failedUrl === imageUrl;
@@ -116,6 +126,15 @@ export default function StoryCard({
           >
             {playing ? <Pause size={18} /> : <Play size={18} />}
           </button>
+          {onReplay && track && (
+            <button
+              onClick={onReplay}
+              aria-label="Replay snippet"
+              className="rounded-full p-1.5 transition hover:bg-white/10"
+            >
+              <RotateCcw size={17} />
+            </button>
+          )}
           <button
             onClick={onToggleMute}
             aria-label={muted ? "Unmute" : "Mute"}
@@ -128,21 +147,36 @@ export default function StoryCard({
         </div>
       </div>
 
-      {/* Floating music sticker */}
-      <div className="absolute inset-x-0 top-[56%] z-10 flex justify-center">
-        <motion.div
-          animate={{ y: [0, -5, 0], rotate: [-2, -1, -2] }}
-          transition={{ duration: 4, repeat: Infinity, ease: "easeInOut" }}
-          className="flex w-full justify-center"
+      {/* Floating music sticker (the preset the story's author picked) */}
+      {(sticker !== "none" || !track) && (
+        <div
+          className={`absolute inset-x-0 z-10 flex justify-center ${
+            track && (sticker === "vinyl" || sticker === "album")
+              ? "top-1/2 -translate-y-1/2"
+              : "top-[56%]"
+          }`}
         >
-          <MusicSticker
-            track={track}
-            playing={playing}
-            elapsed={elapsed}
-            snippetSec={snippetSec}
-          />
-        </motion.div>
-      </div>
+          <motion.div
+            animate={
+              sticker === "vinyl"
+                ? { y: [0, -4, 0] }
+                : { y: [0, -5, 0], rotate: [-2, -1, -2] }
+            }
+            transition={{ duration: 4, repeat: Infinity, ease: "easeInOut" }}
+            className="flex w-full justify-center"
+          >
+            <MusicSticker
+              track={track}
+              playing={playing}
+              elapsed={elapsed}
+              snippetSec={snippetSec}
+              variant={track ? sticker : "pill"}
+            />
+          </motion.div>
+        </div>
+      )}
+
+      {overlay}
 
       {/* Fake IG reply bar */}
       <div className="absolute inset-x-3 bottom-3 z-10 flex items-center gap-3 text-white">
