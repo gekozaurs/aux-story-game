@@ -42,3 +42,6 @@ next-env.d.ts
 
 # obsidian
 .obsidian/
+
+# graphify
+graphify-out/
