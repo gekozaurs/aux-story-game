@@ -2,7 +2,7 @@
 
 import { memo, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Heart, MoreHorizontal, Pause, Play, RotateCcw, Send, User, X } from "lucide-react";
+import { Heart, MoreHorizontal, Pause, Play, RotateCcw, Send, User, Volume2, X } from "lucide-react";
 import MusicSticker from "./MusicSticker";
 import StoryImage from "./StoryImage";
 import MagneticButton from "./game/MagneticButton";
@@ -121,11 +121,20 @@ function StoryCard({
   overlay,
 }: Props) {
   const frameRef = useRef<HTMLDivElement>(null);
+  /** Position + rotate layer (and the live pinch scale while a gesture runs) */
   const stickerRef = useRef<HTMLDivElement>(null);
+  /** Size layer: `zoom` re-lays the sticker out at its real pixel size, so text
+   *  and artwork are rasterized at native resolution instead of a small bitmap
+   *  being scaled up by `transform: scale()` (the old source of blur). */
+  const zoomRef = useRef<HTMLDivElement>(null);
   const guideX = useRef<HTMLDivElement>(null);
   const guideY = useRef<HTMLDivElement>(null);
-  const [unit, setUnit] = useState(0.9); // frame width / DESIGN_W
-  const unitRef = useRef(unit);
+  // Frame content size in px (0 until measured)
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  const sizeRef = useRef(size);
+  const unit = size.w > 0 ? size.w / DESIGN_W : 0.9; // frame width / DESIGN_W
+  /** The sticker scale the size layer's zoom was last rendered with */
+  const baseScale = useRef(1);
   const [selected, setSelected] = useState(false);
   const progress = snippetSec > 0 ? Math.min(1, elapsed / snippetSec) : 0;
 
@@ -134,10 +143,10 @@ function StoryCard({
     const el = frameRef.current;
     if (!el) return;
     const ro = new ResizeObserver(([entry]) => {
-      const w = entry.contentRect.width;
+      const { width: w, height: h } = entry.contentRect;
       if (w > 0) {
-        unitRef.current = w / DESIGN_W;
-        setUnit(w / DESIGN_W);
+        sizeRef.current = { w, h };
+        setSize({ w, h });
       }
     });
     ro.observe(el);
@@ -160,8 +169,12 @@ function StoryCard({
   const swipe = useRef<{ x: number; y: number; id: number } | null>(null);
   const lastInv = useRef("");
 
-  const transformOf = (v: StickerTransform, u: number) =>
-    `translate(-50%, -50%) rotate(${v.rotation}deg) scale(${u * v.scale})`;
+  /** Sticker center, snapped to whole pixels once the frame is measured
+   *  (fractional offsets smear text and hairline borders) */
+  const posOf = (v: StickerTransform, s: { w: number; h: number }) =>
+    s.w > 0
+      ? { left: `${Math.round((v.x / 100) * s.w)}px`, top: `${Math.round((v.y / 100) * s.h)}px` }
+      : { left: `${v.x}%`, top: `${v.y}%` };
 
   /** Write the live transform straight to the DOM (no React render per frame) */
   const paint = () => {
@@ -169,15 +182,28 @@ function StoryCard({
     const el = stickerRef.current;
     if (!el) return;
     const v = live.current;
-    el.style.left = `${v.x}%`;
-    el.style.top = `${v.y}%`;
-    el.style.transform = transformOf(v, unitRef.current);
-    const inv = String(1 / (unitRef.current * v.scale));
+    const g = gesture.current;
+    const u = sizeRef.current.w > 0 ? sizeRef.current.w / DESIGN_W : 0.9;
+    const pos = posOf(v, sizeRef.current);
+    el.style.left = pos.left;
+    el.style.top = pos.top;
+    if (g) {
+      // Mid-gesture: the size layer keeps its zoom; the live resize is a cheap
+      // composited scale on its own layer (will-change only while gesturing)
+      el.style.willChange = "transform";
+      el.style.transform = `rotate(${v.rotation}deg) scale(${v.scale / baseScale.current})`;
+    } else {
+      // At rest: bake the size back into zoom so it re-rasterizes crisp
+      el.style.willChange = "";
+      el.style.transform = `rotate(${v.rotation}deg)`;
+      if (zoomRef.current) zoomRef.current.style.zoom = String(u * v.scale);
+      baseScale.current = v.scale;
+    }
+    const inv = String(1 / (u * v.scale));
     if (inv !== lastInv.current) {
       lastInv.current = inv; // inherited CSS var: only write it when scale changes
       el.style.setProperty("--inv", inv);
     }
-    const g = gesture.current;
     const moving = g?.mode === "drag" || g?.mode === "pinch";
     if (guideX.current) guideX.current.style.opacity = moving && v.x === 50 ? "1" : "0";
     if (guideY.current) guideY.current.style.opacity = moving && v.y === 50 ? "1" : "0";
@@ -241,14 +267,16 @@ function StoryCard({
     raf.current = 0;
     gesture.current = null;
     setGesturing(false); // custom cursor leaves its grab state
-    paint(); // hides the guides
     const v = live.current;
-    editor?.onChange({
+    // Round first, so the DOM paint and the next React render agree exactly
+    live.current = {
       x: Math.round(v.x * 10) / 10,
       y: Math.round(v.y * 10) / 10,
       scale: Math.round(v.scale * 100) / 100,
       rotation: Math.round(v.rotation),
-    });
+    };
+    paint(); // hides the guides, drops will-change, re-rasterizes at rest
+    editor?.onChange({ ...live.current });
   };
 
   const onDown = (e: React.PointerEvent) => {
@@ -258,6 +286,7 @@ function StoryCard({
     const p = { x: e.clientX, y: e.clientY };
 
     if (kind) {
+      if (!gesture.current) baseScale.current = t.scale; // the zoom React rendered
       setGesturing(true);
       frameRef.current!.setPointerCapture(e.pointerId);
       rect.current = frameRef.current!.getBoundingClientRect();
@@ -360,7 +389,9 @@ function StoryCard({
   };
 
   const filterName = FILTERS.find((f) => f.key === look.filter)?.label ?? "Normal";
-  const showSticker = look.sticker !== "none" || !track;
+  // No song yet: viewers see a "Pick a song…" placeholder, but the editor shows
+  // nothing until the player adds a sticker themselves (Look step)
+  const showSticker = look.sticker !== "none" || (!track && !editor);
   const handles = Boolean(editor && selected && showSticker);
   const inv = 1 / (unit * t.scale);
 
@@ -372,7 +403,7 @@ function StoryCard({
       onPointerUp={onUp}
       onPointerCancel={onUp}
       style={editor ? { touchAction: "pan-y" } : undefined}
-      className="immersive relative mx-auto aspect-[9/16] h-[min(66svh,600px)] max-w-full select-none overflow-hidden rounded-[22px] border-2 border-[var(--ink)] bg-neutral-900 text-white shadow-[6px_6px_0_var(--shadow-ink)] md:h-[min(80vh,760px)]"
+      className="immersive relative mx-auto h-[calc(var(--card-w)*16/9)] w-[var(--card-w)] shrink-0 select-none [--card-w:min(calc(66svh*9/16),337.5px,calc(100vw-2.5rem))] md:[--card-w:min(calc(80svh*9/16),427.5px,calc(100vw-32rem))] overflow-hidden rounded-[22px] border-2 border-[var(--ink)] bg-neutral-900 text-white shadow-[6px_6px_0_var(--shadow-ink)]"
     >
       {imageUrl ? (
         <StoryImage key={imageUrl} src={imageUrl} filter={filterCss(look.filter)} />
@@ -448,21 +479,25 @@ function StoryCard({
         </>
       )}
 
-      {/* Music sticker: center point in %, rotated + scaled with the frame */}
+      {/* Music sticker, in separate layers:
+          1. position + rotate: a 0x0 anchor at the center point (whole px);
+             a live pinch adds a temporary scale here, never in a transition
+          2. size: `zoom` (frame scale x sticker scale), centred on the anchor
+             by flex layout, so it renders at native resolution
+          3. idle bob animation, 4. the gesture hit area */}
       {showSticker && (
         <div
           ref={stickerRef}
-          className="pointer-events-none absolute z-10 will-change-transform"
+          className="pointer-events-none absolute z-10 flex h-0 w-0 items-center justify-center"
           style={
             {
-              left: `${t.x}%`,
-              top: `${t.y}%`,
-              width: DESIGN_W,
-              transform: transformOf(t, unit),
+              ...posOf(t, size),
+              transform: `rotate(${t.rotation}deg)`,
               "--inv": inv,
             } as React.CSSProperties
           }
         >
+          <div ref={zoomRef} className="shrink-0" style={{ width: DESIGN_W, zoom: unit * t.scale }}>
           {/* Idle float only in playback; while editing the sticker holds still */}
           <div
             className={`flex w-full justify-center ${editor ? "" : "sticker-bob"}`}
@@ -484,6 +519,7 @@ function StoryCard({
               </div>
               {handles && <SelectionBox />}
             </div>
+          </div>
           </div>
         </div>
       )}
@@ -514,7 +550,9 @@ function StoryCard({
           {editor
             ? selected
               ? "Pinch or use the handles to resize & rotate"
-              : "Swipe for filters · tap the sticker to edit"
+              : showSticker
+              ? "Swipe for filters · tap the sticker to edit"
+              : "Swipe for filters"
             : "Send message"}
         </div>
         <Heart size={22} aria-hidden />
@@ -531,7 +569,11 @@ function StoryCard({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0, pointerEvents: "none" }}
             transition={{ duration: 0.2, ease: "easeOut" }}
-            onClick={onTap}
+            onClick={(e) => {
+              e.stopPropagation(); // never falls through to the card / sticker
+              onTap();
+            }}
+            data-audio-tap
             className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-4 bg-[color-mix(in_oklab,var(--ink)_55%,transparent)] px-6 text-center backdrop-blur-sm"
           >
             <motion.span
@@ -554,7 +596,15 @@ function StoryCard({
                 }}
                 className="flex items-center gap-3 rounded-2xl px-8 py-4 text-2xl"
               >
-                <Play size={22} fill="currentColor" aria-hidden /> Play
+                {blocked ? (
+                  <>
+                    <Volume2 size={22} strokeWidth={2.6} aria-hidden /> Tap for sound
+                  </>
+                ) : (
+                  <>
+                    <Play size={22} fill="currentColor" aria-hidden /> Play
+                  </>
+                )}
               </MagneticButton>
             </motion.div>
             <p className="max-w-[220px] text-xs font-medium text-white/75 drop-shadow">

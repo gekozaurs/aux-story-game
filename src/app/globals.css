@@ -1645,13 +1645,33 @@ body::before {
 }
 
 /* ---------- 3D tilt for the story card ----------
-   .tilt (perspective) > .tilt-layer (rotate, rAF, no CSS transition) > card */
-.tilt {
-  perspective: 1100px;
-}
+   .tilt (perspective) > .tilt-layer (rotate, rAF, no CSS transition) > card
+   Mouse/pen only: on touch screens TiltCard never writes a transform, so the
+   card gets no perspective, no promoted layer (no cached-raster softness on
+   the photo / sticker) and no sheen overlay. */
 .tilt-layer {
   position: relative;
-  will-change: transform;
+}
+@media (hover: hover) and (pointer: fine) {
+  .tilt {
+    perspective: 1100px;
+  }
+  .tilt-layer {
+    will-change: transform;
+  }
+}
+/* Touch screens: no 3D at all, the card stays flat and full size */
+@media not ((hover: hover) and (pointer: fine)) {
+  .tilt,
+  .tilt-layer {
+    perspective: none;
+    transform: none !important;
+    transform-style: flat;
+    will-change: auto;
+  }
+  .tilt-sheen {
+    display: none;
+  }
 }
 .tilt-sheen {
   position: absolute;
@@ -1829,4 +1849,76 @@ body::before {
     width: calc(var(--s) * 0.62);
     height: calc(var(--s) * 0.62);
   }
+}
+
+/* =====================================================================
+   Phone gameplay: audio unlock button, safe areas, gestures
+   ===================================================================== */
+
+/* "Tap for sound": the browser blocked playback, so this one big arcade key
+   (its onClick starts the YouTube player synchronously, inside the tap)
+   replaces the volume pill under the card. Two layers: the button owns the
+   press sink (transform), the ::after ring owns the idle pulse. */
+.tap-sound {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5em;
+  min-height: 48px;
+  padding: 0.55em 1.5em 0.5em;
+  border-radius: 16px;
+  font-size: 22px;
+  line-height: 1;
+  transform: skewX(-6deg);
+  box-shadow: 0 4px 0 var(--shadow-ink), 0 0 0 3px var(--glow);
+}
+.btn-primary.tap-sound:active:not(:disabled) {
+  transform: skewX(-6deg) translateY(4px);
+  box-shadow: 0 0 0 var(--shadow-ink), 0 0 0 3px var(--glow);
+}
+.tap-sound::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: 18px;
+  border: 3px solid var(--glow);
+  pointer-events: none;
+  animation: tap-sound-ring 1.3s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+}
+@keyframes tap-sound-ring {
+  from {
+    opacity: 0.9;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.18, 1.45);
+  }
+}
+
+/* Room safe areas: landscape phones keep content out of the notch / home bar.
+   In the components layer so a page's own px-* utilities still win. */
+@layer components {
+  .room-safe {
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+  }
+}
+
+/* While a sticker is dragged / pinched / rotated (StoryCard sets
+   html[data-gesturing]): no CSS transition may chase the finger, no text
+   selection or iOS callout, and no rubber-band / pull-to-refresh. */
+html[data-gesturing] {
+  overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+html[data-gesturing] [data-gesture],
+html[data-gesturing] [data-gesture] * {
+  transition: none !important;
+}
+.immersive img,
+[data-gesture] img {
+  -webkit-touch-callout: none;
+  -webkit-user-drag: none;
 }

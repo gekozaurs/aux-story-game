@@ -408,7 +408,6 @@ const SettingsCard = memo(function SettingsCard({
 const BoardsPanel = memo(function BoardsPanel({
   code,
   meId,
-  meName,
   players,
   boards,
   isHost,
@@ -416,8 +415,6 @@ const BoardsPanel = memo(function BoardsPanel({
 }: {
   code: string;
   meId: string;
-  /** My display name: saved boards are kept per name on this device */
-  meName: string;
   players: Player[];
   boards: RoomBoard[];
   isHost: boolean;
@@ -462,7 +459,6 @@ const BoardsPanel = memo(function BoardsPanel({
           </span>
         </span>
         <SavedBoards
-          user={meName}
           roomUrls={roomUrls}
           roomBoards={roomBoards}
           full={full}
@@ -477,7 +473,7 @@ const BoardsPanel = memo(function BoardsPanel({
           onKeyDown={(e) => e.key === "Enter" && void add()}
           disabled={adding || full}
           placeholder={full ? "Board limit reached" : "pinterest.com/user/board/"}
-          className="min-w-0 flex-1 rounded-xl border border-line bg-surface-2 px-3 py-2.5 text-base outline-none placeholder:text-white/35 focus:border-white/30 disabled:opacity-50 sm:text-sm"
+          className="min-w-0 flex-1 rounded-xl border border-line bg-surface-2 px-3 py-2.5 text-base outline-none placeholder:text-white/35 focus:border-white/30 disabled:opacity-50 pointer-fine:sm:text-sm"
         />
         <button
           onClick={() => void add()}
@@ -532,7 +528,7 @@ const BoardsPanel = memo(function BoardsPanel({
                     {live.has(b.id) && <span className="text-pink-300"> · in use</span>}
                   </p>
                 </div>
-                <SaveBoardButton user={meName} url={b.url} label={b.label} />
+                <SaveBoardButton url={b.url} label={b.label} />
                 {(b.added_by === meId || isHost) && (
                   <button
                     onClick={() =>
@@ -674,7 +670,6 @@ const PhotosCard = memo(function PhotosCard({
       <BoardsPanel
         code={room.code}
         meId={me.id}
-        meName={me.name}
         players={players}
         boards={boards}
         isHost={isHost}

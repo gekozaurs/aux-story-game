@@ -13,6 +13,7 @@ import { FloatingReactions, ReactionBar } from "./Reactions";
 import MagneticButton from "./game/MagneticButton";
 import ReadyDeck from "./game/ReadyDeck";
 import RoundWinnerReveal from "./game/RoundWinnerReveal";
+import VoterCount from "./game/VoterCount";
 
 interface Props {
   room: Room;
@@ -75,6 +76,12 @@ export default function Voting({ room, me, players, submissions, ratings, isHost
     () => players.filter((p) => p.active && p.id !== current?.player_id),
     [players, current?.player_id]
   );
+  // Same rule as the host automation: distinct raters who are still eligible,
+  // so duplicate rows, reconnects or a kicked player can't read 6/5.
+  const votedCount = useMemo(
+    () => eligible.filter((p) => raterIds.has(p.id)).length,
+    [eligible, raterIds]
+  );
 
   const [pick, setPick] = useState<{ story: string; hearts: number } | null>(null);
   const pending = pick && pick.story === current?.id ? pick.hearts : null;
@@ -135,6 +142,7 @@ export default function Voting({ room, me, players, submissions, ratings, isHost
           </h2>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <VoterCount voted={votedCount} eligible={eligible.length} />
           <RoundWinnerReveal
             room={room}
             me={me}

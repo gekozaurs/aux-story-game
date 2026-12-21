@@ -23,6 +23,7 @@
 // Motion always runs (product decision): no reduced-motion branch.
 
 import * as React from "react";
+import { scratchStart, scratchStop, scratchUpdate } from "@/lib/sfx";
 
 export type VinylPreset = "rhythm" | "newsprint";
 
@@ -311,6 +312,8 @@ function VinylHalftoneScene({ preset = "rhythm", bpm = 120, ringText, label, bur
       const off = L.scratching ? 1 : Math.min(1, Math.abs(L.vel - MOTOR) / 500);
       L.scratch += (off - L.scratch) * Math.min(1, dt * 8);
       ringRef.current?.setAttribute("transform", "rotate(" + (L.rot % 360).toFixed(2) + ")");
+      // Scratch audio follows the hand; a record held still (no moves lately) goes quiet
+      if (L.scratching) scratchUpdate(now - L.lastT > 60 ? 0 : Math.abs(L.vel));
 
       // ---- parallax ----
       L.sx += (L.mx - L.sx) * Math.min(1, dt * 3);
@@ -378,6 +381,7 @@ function VinylHalftoneScene({ preset = "rhythm", bpm = 120, ringText, label, bur
       L.lastA = angleOf(e);
       L.lastT = performance.now();
       hit.dataset.scratch = "true";
+      scratchStart();
       try {
         hit.setPointerCapture(e.pointerId);
       } catch {
@@ -398,6 +402,7 @@ function VinylHalftoneScene({ preset = "rhythm", bpm = 120, ringText, label, bur
     const onUp = () => {
       L.scratching = false;
       delete hit.dataset.scratch;
+      scratchStop();
     };
     // ---- parallax: the whole window leans the record (mouse only) ----
     const onLean = (e: PointerEvent) => {
@@ -426,6 +431,7 @@ function VinylHalftoneScene({ preset = "rhythm", bpm = 120, ringText, label, bur
 
     return () => {
       cancelAnimationFrame(raf);
+      scratchStop();
       ro.disconnect();
       hit.removeEventListener("pointerdown", onDown);
       hit.removeEventListener("pointermove", onMove);

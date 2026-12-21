@@ -42,13 +42,15 @@ function CursorLayer() {
   const fx = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const el = root.current!;
+    const el = root.current;
+    if (!el) return;
     const html = document.documentElement;
     html.dataset.vinylCursor = "";
 
     const pos = { x: -100, y: -100 };
     const trail = { x: -100, y: -100 };
     let raf = 0;
+    let cancelled = false;
     let visible = false;
     let state: State = "idle";
 
@@ -66,14 +68,19 @@ function CursorLayer() {
 
     const loop = () => {
       raf = 0;
+      // Refs are detached before this effect's cleanup runs, so a frame can
+      // land in between: bail instead of touching a node that is gone.
+      const d = dot.current;
+      const r = ring.current;
+      if (cancelled || !d || !r) return;
       trail.x += (pos.x - trail.x) * 0.2;
       trail.y += (pos.y - trail.y) * 0.2;
-      dot.current!.style.transform = `translate3d(${pos.x}px, ${pos.y}px, 0)`;
-      ring.current!.style.transform = `translate3d(${trail.x}px, ${trail.y}px, 0)`;
+      d.style.transform = `translate3d(${pos.x}px, ${pos.y}px, 0)`;
+      r.style.transform = `translate3d(${trail.x}px, ${trail.y}px, 0)`;
       if (Math.abs(pos.x - trail.x) + Math.abs(pos.y - trail.y) > 0.3) raf = requestAnimationFrame(loop);
     };
     const kick = () => {
-      if (!raf) raf = requestAnimationFrame(loop);
+      if (!cancelled && !raf) raf = requestAnimationFrame(loop);
     };
 
     const classify = (t: EventTarget | null): State => {
@@ -156,7 +163,9 @@ function CursorLayer() {
     window.addEventListener("blur", blur);
 
     return () => {
+      cancelled = true;
       cancelAnimationFrame(raf);
+      raf = 0;
       delete html.dataset.vinylCursor;
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerover", over);

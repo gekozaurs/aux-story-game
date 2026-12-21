@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { X } from "lucide-react";
 import { useMounted } from "@/components/game/useMounted";
+import { click } from "@/lib/sfx";
 
 const STEPS = [
   {
@@ -86,7 +87,10 @@ function HowToPlay() {
         data-nopress
         aria-haspopup="dialog"
         aria-expanded={open}
-        onClick={() => setOpen(true)}
+        onClick={() => {
+          click();
+          setOpen(true);
+        }}
         className="htp-toggle"
       >
         <span className="htp-toggle-q" aria-hidden>

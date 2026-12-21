@@ -35,11 +35,11 @@ import { useMounted } from "./game/useMounted";
 /* ------------------------------------------------------------------ */
 
 /** Import the board's pins (best effort), store it, and toast the outcome. */
-async function saveWithToast(user: string, board: { url: string; label: string }, quiet = false) {
+async function saveWithToast(board: { url: string; label: string }, quiet = false) {
   const id = `save-board-${board.url}`;
   if (!quiet) toast.loading(`Saving ${board.label}…`, { id });
   const preview = await fetchBoardPreview(board.url);
-  const res = saveBoard(user, {
+  const res = saveBoard({
     url: board.url,
     name: preview?.name || board.label,
     images: preview?.images ?? [],
@@ -61,15 +61,13 @@ async function saveWithToast(user: string, board: { url: string; label: string }
 
 /** Bookmark toggle on a room board row: saves (or refreshes) it in my crate. */
 export const SaveBoardButton = memo(function SaveBoardButton({
-  user,
   url,
   label,
 }: {
-  user: string;
   url: string;
   label: string;
 }) {
-  const saved = useSavedBoards(user);
+  const saved = useSavedBoards();
   const canonical = useMemo(() => parsePinterestBoard(url)?.url ?? url, [url]);
   const isSaved = saved.some((b) => b.url === canonical);
   const [busy, setBusy] = useState(false);
@@ -80,7 +78,7 @@ export const SaveBoardButton = memo(function SaveBoardButton({
       onClick={async () => {
         if (busy) return;
         setBusy(true);
-        await saveWithToast(user, { url, label });
+        await saveWithToast({ url, label });
         setBusy(false);
       }}
       aria-label={isSaved ? `Refresh saved board ${label}` : `Save ${label} for later games`}
@@ -105,8 +103,6 @@ export const SaveBoardButton = memo(function SaveBoardButton({
 /* ------------------------------------------------------------------ */
 
 interface Props {
-  /** Display name: saved boards are bucketed per name on this device */
-  user: string;
   /** Canonical URLs of the boards already in the room */
   roomUrls: string[];
   /** Room boards, so "save all" can store them in one go */
@@ -119,7 +115,7 @@ interface Props {
 
 /** "Saved boards" chip key that opens the crate sheet. */
 function SavedBoards(props: Props) {
-  const saved = useSavedBoards(props.user);
+  const saved = useSavedBoards();
   const [open, setOpen] = useState(false);
   const mounted = useMounted();
   const close = useCallback(() => setOpen(false), []);
@@ -169,7 +165,6 @@ const fmtDate = (iso: string) => {
 };
 
 function Sheet({
-  user,
   roomUrls,
   roomBoards,
   full,
@@ -206,7 +201,7 @@ function Sheet({
   };
 
   const remove = (b: SavedBoard) => {
-    const gone = deleteSavedBoard(user, b.id);
+    const gone = deleteSavedBoard(b.id);
     if (!gone) return;
     toast(`Deleted ${gone.name}`, {
       id: `del-${gone.id}`,
@@ -214,7 +209,7 @@ function Sheet({
       action: {
         label: "Undo",
         onClick: () => {
-          const res = restoreSavedBoard(user, gone);
+          const res = restoreSavedBoard(gone);
           if (!res.ok) toast.error(res.error);
         },
       },
@@ -229,7 +224,7 @@ function Sheet({
     let ok = 0;
     let error = "";
     for (const b of unsaved) {
-      const res = await saveWithToast(user, b, true);
+      const res = await saveWithToast(b, true);
       if (res.ok) ok++;
       else error = res.error;
     }
@@ -285,12 +280,12 @@ function Sheet({
           <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/25 sm:hidden" aria-hidden />
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <span className="stamp stamp-glow">Your crate</span>
-              <h2 id="saved-boards-title" className="display display-skew mt-2 text-4xl">
+              <span className="stamp stamp-glow relative -top-0.5 ml-1.5">Your crate</span>
+              <h2 id="saved-boards-title" className="display display-skew mt-3.5 text-4xl">
                 Saved boards
               </h2>
               <p className="mt-1 truncate text-xs text-white/55">
-                Kept on this device for <b className="text-white/80">{user.trim() || "you"}</b>
+                Kept on this device
               </p>
             </div>
             <button

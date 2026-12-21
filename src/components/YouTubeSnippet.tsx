@@ -1,7 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
 
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { getVolume, isCoarsePointer } from "@/lib/volume";
 
 declare global {
   interface Window {
@@ -29,7 +30,24 @@ function loadYT(): Promise<void> {
   return apiPromise;
 }
 
+/** Imperative handle: call from inside a click/tap handler (synchronously) */
+export interface SnippetHandle {
+  /**
+   * Unmute + start playback right now. iOS only lets a YouTube iframe make
+   * sound when playVideo() runs inside the user's gesture, so this must be
+   * called directly from the handler, never from an effect.
+   * Returns false if the player isn't ready yet.
+   */
+  kick: () => boolean;
+}
+
+/** How long after asking to play before "not playing" counts as blocked */
+const BLOCKED_MS = 1500;
+/** Still not playing this long after asking: treat as stuck and offer the tap */
+const STUCK_MS = 5000;
+
 interface Props {
+  ref?: React.Ref<SnippetHandle>;
   videoId: string | null;
   startSec: number;
   snippetSec: number;
@@ -53,6 +71,7 @@ interface Props {
  * Audio only: the photo is shown by StoryCard.
  */
 function YouTubeSnippet({
+  ref,
   videoId,
   startSec,
   snippetSec,
@@ -69,12 +88,54 @@ function YouTubeSnippet({
   const playerRef = useRef<any>(null);
   const loadedKey = useRef("");
   const [ready, setReady] = useState(false);
-  const latest = useRef({ startSec, snippetSec, onElapsed, onBlocked, onError, onAudible });
   const key = videoId ? `${videoId}:${startSec}` : "";
+  const latest = useRef({
+    videoId,
+    key,
+    muted,
+    volume,
+    startSec,
+    snippetSec,
+    onElapsed,
+    onBlocked,
+    onError,
+    onAudible,
+  });
 
   useEffect(() => {
-    latest.current = { startSec, snippetSec, onElapsed, onBlocked, onError, onAudible };
+    latest.current = { videoId, key, muted, volume, startSec, snippetSec, onElapsed, onBlocked, onError, onAudible };
   });
+
+  // Synchronous play for gesture handlers (see SnippetHandle.kick)
+  useImperativeHandle(
+    ref,
+    () => ({
+      kick: () => {
+        const p = playerRef.current;
+        const { videoId: id, key: k, startSec: s } = latest.current;
+        // Read the store, not the last-rendered prop: a "sound on" tap updates it
+        // synchronously right before calling kick()
+        const { muted: m, volume: v } = getVolume();
+        if (!p || !id || typeof p.playVideo !== "function") return false;
+        try {
+          if (!m) {
+            p.setVolume?.(isCoarsePointer() ? 100 : Math.max(1, v));
+            p.unMute?.();
+          }
+          if (loadedKey.current !== k) {
+            p.loadVideoById({ videoId: id, startSeconds: s });
+            loadedKey.current = k;
+          } else {
+            p.playVideo();
+          }
+          return true;
+        } catch {
+          return false;
+        }
+      },
+    }),
+    []
+  );
 
   // Create the player once
   useEffect(() => {
@@ -88,7 +149,11 @@ function YouTubeSnippet({
         height: "200",
         playerVars: {
           controls: 0,
+          // Inline on iOS (never jumps into the fullscreen player), JS API on,
+          // and pinned to this origin so postMessage commands are accepted
           playsinline: 1,
+          enablejsapi: 1,
+          origin: window.location.origin,
           rel: 0,
           modestbranding: 1,
           disablekb: 1,
@@ -96,11 +161,33 @@ function YouTubeSnippet({
           iv_load_policy: 3,
         },
         events: {
-          onReady: () => {
+          onReady: (e: any) => {
+            try {
+              // Belt and braces: autoplay delegation + inline playback on the iframe
+              const f: HTMLIFrameElement | undefined = e?.target?.getIframe?.();
+              if (f) {
+                const allow = f.getAttribute("allow") ?? "";
+                if (!/\bautoplay\b/.test(allow)) f.setAttribute("allow", `autoplay; encrypted-media; ${allow}`.trim());
+                f.setAttribute("playsinline", "");
+                f.setAttribute("webkit-playsinline", "");
+              }
+            } catch {
+              /* ignore */
+            }
             if (!cancelled) setReady(true);
           },
+          // The browser refused to start playback (no gesture yet)
+          onAutoplayBlocked: () => latest.current.onBlocked?.(),
           onStateChange: (e: any) => {
             latest.current.onAudible?.(e.data === 1); // 1 = PLAYING
+            if (e.data === 1 && !latest.current.muted) {
+              // Never leave the iframe muted by accident (e.g. a muted-autoplay fallback)
+              try {
+                if (playerRef.current?.isMuted?.()) playerRef.current.unMute();
+              } catch {
+                /* ignore */
+              }
+            }
             if (e.data === 0) {
               // Video ended before the snippet did: loop
               playerRef.current?.seekTo(latest.current.startSec, true);
@@ -145,11 +232,19 @@ function YouTubeSnippet({
         } else {
           p.playVideo();
         }
-        const t = setTimeout(() => {
+        // Phones block un-gestured playback silently: if it isn't playing (or
+        // at least buffering) soon, the parent shows the one-tap sound button.
+        const t1 = setTimeout(() => {
           const s = p.getPlayerState?.();
           if (s !== 1 && s !== 3) latest.current.onBlocked?.();
-        }, 2500);
-        return () => clearTimeout(t);
+        }, BLOCKED_MS);
+        const t2 = setTimeout(() => {
+          if (p.getPlayerState?.() !== 1) latest.current.onBlocked?.();
+        }, STUCK_MS);
+        return () => {
+          clearTimeout(t1);
+          clearTimeout(t2);
+        };
       }
 
       p.pauseVideo?.();
@@ -162,13 +257,16 @@ function YouTubeSnippet({
     }
   }, [ready, playing, key, videoId, startSec]);
 
-  // Volume / mute on their own, so dragging the slider never restarts playback
+  // Volume / mute on their own, so dragging the slider never restarts playback.
+  // Phones: hardware buttons own the volume (iOS ignores setVolume anyway), so
+  // the player stays at full level and only an explicit mute silences it.
   useEffect(() => {
     const p = playerRef.current;
     if (!ready || !p) return;
     try {
-      p.setVolume?.(volume);
-      if (muted || volume === 0) p.mute();
+      const coarse = isCoarsePointer();
+      p.setVolume?.(coarse ? 100 : volume);
+      if (muted || (!coarse && volume === 0)) p.mute();
       else p.unMute();
     } catch {
       /* player not ready yet */

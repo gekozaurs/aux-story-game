@@ -126,7 +126,7 @@ function CustomImagesPanel({ room, me, images, optimistic }: Props) {
                 onChange={(e) => setEdits((m) => ({ ...m, [img.id]: e.target.value }))}
                 onBlur={() => saveEdit(img)}
                 onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-                className="min-w-0 flex-1 rounded-xl border border-line bg-surface-2 px-3 py-2 text-base outline-none focus:border-white/30 sm:text-sm"
+                className="min-w-0 flex-1 rounded-xl border border-line bg-surface-2 px-3 py-2 text-base outline-none focus:border-white/30 pointer-fine:sm:text-sm"
               />
               <button
                 onClick={() => remove(img)}
@@ -145,7 +145,7 @@ function CustomImagesPanel({ room, me, images, optimistic }: Props) {
             onChange={(e) => setDraft(e.target.value)}
             placeholder="Paste an image link (https://...)"
             inputMode="url"
-            className="min-w-0 flex-1 rounded-xl border border-dashed border-line bg-transparent px-3 py-2 text-base outline-none placeholder:text-white/35 focus:border-white/30 sm:text-sm"
+            className="min-w-0 flex-1 rounded-xl border border-dashed border-line bg-transparent px-3 py-2 text-base outline-none placeholder:text-white/35 focus:border-white/30 pointer-fine:sm:text-sm"
           />
           <button
             onClick={() => setDraft("")}

@@ -1,8 +1,8 @@
-import { useCallback, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import { parsePinterestBoard } from "@/lib/pinterest";
 
 /* ------------------------------------------------------------------ */
-/*  Saved Pinterest boards: a tiny per-user localStorage store          */
+/*  Saved Pinterest boards: one localStorage list shared by the device  */
 /* ------------------------------------------------------------------ */
 
 /** One board a player saved for later games. */
@@ -28,18 +28,15 @@ export type SaveResult =
 
 /** Stored pins per board, so a handful of boards stays well under the quota */
 export const MAX_SAVED_IMAGES = 60;
-/** Saved boards per user */
+/** Saved boards per device */
 export const MAX_SAVED_BOARDS = 40;
 
-const PREFIX = "aux-saved-boards:";
+/** Every player name on this device shares one crate */
+const KEY = "aux-stories:saved-boards";
+/** Older builds kept one list per display name: "aux-saved-boards:<name>" */
+const LEGACY_PREFIX = "aux-saved-boards:";
 const VERSION = 1;
 const EMPTY: readonly SavedBoard[] = Object.freeze([]);
-
-/** Per-user bucket: the display name lowercased + trimmed, or "default". */
-export function savedBoardsKey(user: string | null | undefined): string {
-  const norm = (user ?? "").trim().toLowerCase().replace(/\s+/g, " ");
-  return PREFIX + (norm || "default");
-}
 
 /* --------------------------- validation --------------------------- */
 
@@ -161,7 +158,47 @@ function emit() {
   listeners.forEach((l) => l());
 }
 
-function snapshot(key: string): readonly SavedBoard[] {
+/**
+ * One-time move from the old per-name keys into the shared key. Runs when the
+ * shared list is missing or empty and old keys exist: merges every old list
+ * (deduped by board URL, newest save wins), writes the shared key, and only
+ * then removes the old keys, so a board deleted later can't come back.
+ */
+function migrateLegacy() {
+  const s = storage();
+  if (!s) return;
+  try {
+    const legacy: string[] = [];
+    for (let i = 0; i < s.length; i++) {
+      const k = s.key(i);
+      if (k && k.startsWith(LEGACY_PREFIX)) legacy.push(k);
+    }
+    if (!legacy.length) return;
+    if (parse(s.getItem(KEY)).length) return; // shared list already in use: never touch it
+    const byUrl = new Map<string, SavedBoard>();
+    for (const k of legacy) {
+      for (const b of parse(s.getItem(k))) {
+        const prev = byUrl.get(b.url);
+        if (!prev || b.savedAt > prev.savedAt) byUrl.set(b.url, b);
+      }
+    }
+    const merged = [...byUrl.values()]
+      .sort((a, b) => b.savedAt.localeCompare(a.savedAt))
+      .slice(0, MAX_SAVED_BOARDS);
+    if (merged.length && !writeList(KEY, merged).ok) return; // keep old keys if the write failed
+    legacy.forEach((k) => s.removeItem(k));
+  } catch {
+    /* odd storage: leave everything as it was */
+  }
+}
+
+let migrated = false;
+
+function snapshot(key: string = KEY): readonly SavedBoard[] {
+  if (!migrated && typeof window !== "undefined") {
+    migrated = true;
+    migrateLegacy();
+  }
   const raw = readRaw(key);
   const hit = cache.get(key);
   if (hit && hit.raw === raw) return hit.list;
@@ -174,7 +211,7 @@ function subscribe(cb: () => void) {
   listeners.add(cb);
   // Other tabs saving/deleting
   const onStorage = (e: StorageEvent) => {
-    if (e.key === null || e.key.startsWith(PREFIX)) cb();
+    if (e.key === null || e.key === KEY) cb();
   };
   window.addEventListener("storage", onStorage);
   return () => {
@@ -187,8 +224,8 @@ const serverSnapshot = () => EMPTY;
 
 /* ------------------------------- API ------------------------------- */
 
-export function listSavedBoards(user: string | null | undefined): readonly SavedBoard[] {
-  return snapshot(savedBoardsKey(user));
+export function listSavedBoards(): readonly SavedBoard[] {
+  return snapshot();
 }
 
 function newId() {
@@ -204,12 +241,11 @@ function newId() {
  * id, updates savedAt and replaces the name/images when new ones are given.
  */
 export function saveBoard(
-  user: string | null | undefined,
   board: { url: string; name?: string; images?: { url: string }[] | string[] }
 ): SaveResult {
   const parsed = parsePinterestBoard(board.url);
   if (!parsed) return { ok: false, error: "That isn't a Pinterest board link." };
-  const key = savedBoardsKey(user);
+  const key = KEY;
   const list = [...snapshot(key)];
   const at = list.findIndex((b) => b.url === parsed.url);
   const prev = at >= 0 ? list[at] : null;
@@ -239,8 +275,8 @@ export function saveBoard(
 }
 
 /** Remove a saved board. Returns the removed board (for undo) or null. */
-export function deleteSavedBoard(user: string | null | undefined, id: string): SavedBoard | null {
-  const key = savedBoardsKey(user);
+export function deleteSavedBoard(id: string): SavedBoard | null {
+  const key = KEY;
   const list = snapshot(key);
   const gone = list.find((b) => b.id === id) ?? null;
   if (!gone) return null;
@@ -257,19 +293,19 @@ export function deleteSavedBoard(user: string | null | undefined, id: string): S
 }
 
 /** Put a deleted board back exactly as it was (undo). */
-export function restoreSavedBoard(user: string | null | undefined, board: SavedBoard): SaveResult {
-  const key = savedBoardsKey(user);
+export function restoreSavedBoard(board: SavedBoard): SaveResult {
+  const key = KEY;
   const list = snapshot(key).filter((b) => b.url !== board.url);
   const res = writeList(key, [board, ...list]);
   emit();
   return res.ok ? { ok: true, board, updated: false, trimmed: res.trimmed } : res;
 }
 
-/** Live list of a user's saved boards (empty on the server and during hydration). */
-export function useSavedBoards(user: string | null | undefined): readonly SavedBoard[] {
-  const key = savedBoardsKey(user);
-  const get = useCallback(() => snapshot(key), [key]);
-  return useSyncExternalStore(subscribe, get, serverSnapshot);
+const clientSnapshot = () => snapshot();
+
+/** Live list of this device's saved boards (empty on the server and during hydration). */
+export function useSavedBoards(): readonly SavedBoard[] {
+  return useSyncExternalStore(subscribe, clientSnapshot, serverSnapshot);
 }
 
 /* ------------------------ import at save time ------------------------ */

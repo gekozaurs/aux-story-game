@@ -413,17 +413,39 @@ export async function rerollImage(room: Room, ctx: PoolCtx) {
   ok(await q);
 }
 
+/**
+ * Lock in a song. Idempotent: one row per (room_code, round, player_id) via the
+ * submissions_one_per_round unique constraint, so a retry or a double tap just
+ * updates the same row.
+ *
+ * `auto` (the timer ran out): only lands while the room is still in this
+ * round's SUBMISSION, and never overwrites a song the player already locked in
+ * by hand. Returns false when it was skipped for either reason.
+ */
 export async function submitSong(
   room: Room,
   playerId: string,
   track: TrackResult,
   startSec: number,
-  look: StoryLook
-) {
+  look: StoryLook,
+  opts: { auto?: boolean } = {}
+): Promise<boolean> {
   const home = stickerHome(look.sticker);
   const clamp = (n: number) => Math.round(Math.min(100, Math.max(0, n)) * 10) / 10;
-  ok(
-    await supabase.from("submissions").upsert(
+  if (opts.auto) {
+    const { data, error } = await supabase
+      .from("rooms")
+      .select("code")
+      .eq("code", room.code)
+      .eq("round", room.round)
+      .eq("phase", "SUBMISSION")
+      .maybeSingle();
+    ok({ error });
+    if (!data) return false; // the host already moved on
+  }
+  const res = await supabase
+    .from("submissions")
+    .upsert(
       {
         room_code: room.code,
         round: room.round,
@@ -443,9 +465,11 @@ export async function submitSong(
         sticker_rotation: Math.round((((look.rotation % 360) + 540) % 360) - 180),
         filter: look.filter,
       },
-      { onConflict: "room_code,round,player_id" }
+      { onConflict: "room_code,round,player_id", ignoreDuplicates: Boolean(opts.auto) }
     )
-  );
+    .select("id");
+  ok(res);
+  return (res.data?.length ?? 0) > 0;
 }
 
 export async function withdrawSong(room: Room, playerId: string) {

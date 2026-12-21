@@ -15,6 +15,8 @@ import { skipThreshold } from "@/lib/utils";
 const PLAYER_GRACE_MS = 15_000;
 /** A story nobody can rate (e.g. solo test) plays once, then moves on */
 const UNRATED_STORY_PAD_MS = 2_000;
+/** After the submission timer ends, before advancing without everyone in */
+const SUBMIT_GRACE_MS = 2_500;
 
 interface Args {
   room: Room | null;
@@ -92,8 +94,13 @@ export function useHostAutomation({
       const subs = cur.submissions.filter((s) => s.round === r.round);
 
       if (!action && r.phase === "SUBMISSION") {
+        // Players auto-lock their last-opened song ~1.5s before the deadline;
+        // wait a short grace past it so those last-second locks arrive over
+        // realtime before advanceFromSubmission snapshots `subs`. (allIn
+        // still advances immediately.)
         const timeUp =
-          r.phase_ends_at !== null && now >= new Date(r.phase_ends_at).getTime();
+          r.phase_ends_at !== null &&
+          now >= new Date(r.phase_ends_at).getTime() + SUBMIT_GRACE_MS;
         const allIn =
           active.length > 0 && active.every((p) => subs.some((s) => s.player_id === p.id));
         const skipVotes = r.skip_votes.filter((id) => active.some((p) => p.id === id)).length;

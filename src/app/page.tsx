@@ -12,6 +12,8 @@ import ThemeToggle from "@/components/ThemeToggle";
 import VinylCursor from "@/components/game/VinylCursor";
 import VinylHalftoneScene from "@/components/title/VinylHalftoneScene";
 import HowToPlay from "@/components/title/HowToPlay";
+import SfxToggle from "@/components/title/SfxToggle";
+import { click, isUnlocked, needleDrop, sleep, unlock } from "@/lib/sfx";
 import { ArcadeButton, CodeSlots, Magnetic, shake, TITLE_BPM } from "@/components/title/TitleBits";
 
 const CODE_LEN = 5;
@@ -57,6 +59,22 @@ export default function Home() {
     if (mode === "menu" && wasJoin.current) joinBtnRef.current?.focus();
     wasJoin.current = mode === "join";
   }, [mode]);
+
+  // Sound effects: warm the audio context up on the first gesture anywhere on
+  // the title (typing a name counts), so the first key press clicks on time.
+  // Leaving the title parks the context; nothing keeps running in the room.
+  useEffect(() => {
+    const events = ["pointerdown", "pointerup", "keydown", "touchend"] as const;
+    const onGesture = () => {
+      unlock();
+      if (isUnlocked()) events.forEach((t) => window.removeEventListener(t, onGesture, true));
+    };
+    events.forEach((t) => window.addEventListener(t, onGesture, { capture: true, passive: true }));
+    return () => {
+      events.forEach((t) => window.removeEventListener(t, onGesture, true));
+      sleep();
+    };
+  }, []);
 
   const fail = useCallback((message: string, field: HTMLElement | null, focus?: HTMLInputElement | null) => {
     setError(message);
@@ -110,10 +128,12 @@ export default function Home() {
   };
 
   const openJoin = () => {
+    click();
     setError(null);
     setMode("join");
   };
   const closeJoin = () => {
+    click();
     setError(null);
     setMode("menu");
   };
@@ -146,6 +166,9 @@ export default function Home() {
             <span className="pointer-events-auto">
               <HowToPlay />
             </span>
+            <Magnetic className="pointer-events-auto">
+              <SfxToggle className="arcade-round" />
+            </Magnetic>
             <Magnetic className="pointer-events-auto">
               <ThemeToggle className="arcade-round" />
             </Magnetic>
@@ -228,6 +251,7 @@ export default function Home() {
                   >
                     <ArcadeButton
                       type="submit"
+                      onClick={needleDrop}
                       disabled={busy !== null}
                       className="title-play flex items-center justify-center gap-3 py-3.5 text-2xl"
                     >
@@ -281,6 +305,7 @@ export default function Home() {
                       </ArcadeButton>
                       <ArcadeButton
                         type="submit"
+                        onClick={needleDrop}
                         disabled={busy !== null}
                         className="title-play flex flex-1 items-center justify-center gap-3 py-3 text-xl"
                       >

@@ -1,25 +1,18 @@
 "use client";
 
-import { memo, useCallback, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
+import { Volume2 } from "lucide-react";
 import StoryCard, { type StoryEditor } from "./StoryCard";
-import YouTubeSnippet from "./YouTubeSnippet";
+import YouTubeSnippet, { type SnippetHandle } from "./YouTubeSnippet";
 import VolumeControl from "./VolumeControl";
 import TiltCard from "./game/TiltCard";
 import { useVolume } from "@/lib/volume";
+import { isAudioUnlocked, markAudioUnlocked, registerAudioPlayer } from "@/hooks/useAudioUnlock";
 import type { StoryLook } from "@/types/game";
 
-// Once the person has tapped anywhere on the page, later tracks can auto-play
-let unlocked = false;
-if (typeof window !== "undefined") {
-  window.addEventListener(
-    "pointerdown",
-    () => {
-      unlocked = true;
-    },
-    { passive: true, capture: true }
-  );
-}
+// Once the person has tapped anywhere on the page, later tracks can auto-play.
+// The global gesture listener + player registry live in useAudioUnlock.
 
 export interface PlayerTrack {
   videoId: string;
@@ -98,7 +91,7 @@ function StoryPlayer({
     setError(null);
     setUserPaused(false);
     setBlocked(false);
-    setPlaying(Boolean(track) && (unlocked || autoPlay));
+    setPlaying(Boolean(track) && (isAudioUnlocked() || autoPlay));
     setAudible(false);
     // Same song as the previous story: the player won't reload, so seek back
     if (track && prevTrackKey === trackKey) setRestart((n) => n + 1);
@@ -110,8 +103,13 @@ function StoryPlayer({
   const showTap = Boolean(track) && !playing && !userPaused && !error;
   const hasTrack = Boolean(track);
 
+  const snippet = useRef<SnippetHandle>(null);
+
+  /** Every play path starts the iframe synchronously inside the tap (iOS
+   *  needs that), then syncs React state. */
   const tap = useCallback(() => {
-    unlocked = true;
+    markAudioUnlocked();
+    snippet.current?.kick();
     setUserPaused(false);
     setBlocked(false);
     setPlaying(true);
@@ -120,7 +118,8 @@ function StoryPlayer({
   /** Jump back to the start of the snippet and play */
   const replay = useCallback(() => {
     if (!hasTrack) return;
-    unlocked = true;
+    markAudioUnlocked();
+    snippet.current?.kick();
     setElapsed(0);
     setUserPaused(false);
     setBlocked(false);
@@ -146,10 +145,39 @@ function StoryPlayer({
     setPlaying(false);
     setError("This track can't be played here. Try another one!");
   }, []);
+  // Latest state for callbacks that run outside React (gesture listener, YT events)
+  const want = useRef({ hasTrack, playing, blocked, userPaused, error });
+  useEffect(() => {
+    want.current = { hasTrack, playing, blocked, userPaused, error };
+  });
+
   const onAudible = useCallback((on: boolean) => {
     setAudible(on);
-    if (on) setBlocked(false);
+    if (!on) return;
+    setBlocked(false);
+    // Sound started from a page-wide tap (see below): catch the UI up, unless
+    // the person has paused in the meantime
+    if (!want.current.userPaused) setPlaying(true);
   }, []);
+
+  // Any tap anywhere on the page starts a player that is waiting for one
+  // (blocked, or asked to play but not audible yet) inside that very gesture.
+  useEffect(
+    () =>
+      registerAudioPlayer({
+        wants: () => {
+          const w = want.current;
+          return w.hasTrack && !w.userPaused && !w.error && (w.playing || w.blocked);
+        },
+        // Only the iframe is touched here (this runs on pointerdown, before the
+        // click): swapping UI now would move a different button under the
+        // finger. React state catches up from onAudible once sound starts.
+        kick: () => {
+          snippet.current?.kick();
+        },
+      }),
+    []
+  );
 
   const card = (
     <StoryCard
@@ -178,7 +206,7 @@ function StoryPlayer({
   return (
     <>
       {/* Editing gets a gentler tilt; it flattens the instant a gesture starts */}
-      <TiltCard max={editor ? 3 : 5} className="mx-auto w-fit max-w-full">
+      <TiltCard max={editor ? 3 : 5} className="mx-auto w-fit">
         {transitionKey === undefined ? (
           card
         ) : (
@@ -197,14 +225,24 @@ function StoryPlayer({
           </AnimatePresence>
         )}
       </TiltCard>
-      {/* Space is always reserved so picking a song doesn't shift the layout */}
+      {/* Space is always reserved so picking a song doesn't shift the layout.
+          If the browser blocked the sound, a big one-tap button takes the
+          volume pill's place; its onClick starts the player synchronously. */}
       <div
-        className={`mt-2.5 flex w-full justify-center ${track ? "" : "invisible"}`}
+        className={`mt-2.5 flex min-h-11 w-full items-center justify-center ${track ? "" : "invisible"}`}
         aria-hidden={!track}
       >
-        <VolumeControl />
+        {blocked && track && !error ? (
+          <button type="button" onClick={tap} data-nopress data-audio-tap className="btn-primary tap-sound">
+            <Volume2 size={22} strokeWidth={2.6} aria-hidden />
+            Tap for sound
+          </button>
+        ) : (
+          <VolumeControl />
+        )}
       </div>
       <YouTubeSnippet
+        ref={snippet}
         videoId={track?.videoId ?? null}
         startSec={startSec}
         snippetSec={snippetSec}

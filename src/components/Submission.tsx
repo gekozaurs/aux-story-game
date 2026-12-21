@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Loader2, Lock, Music2, RefreshCw, Scissors, Search, SkipForward, Sparkles, Unlock } from "lucide-react";
+import { Loader2, Lock, Music2, Plus, RefreshCw, Scissors, Search, SkipForward, Sparkles, Unlock, X } from "lucide-react";
 import {
   DEFAULT_LOOK,
   FILTERS,
@@ -42,6 +42,17 @@ const STEPS: { key: Step; label: string; icon: typeof Music2 }[] = [
 
 const durOf = (t: TrackResult) => (t.durationSec > 0 ? t.durationSec : 240);
 
+/** Picking a song places no sticker: the player adds one on the Look step */
+const NO_STICKER_LOOK: StoryLook = { ...DEFAULT_LOOK, sticker: "none" };
+const STICKER_STYLES = STICKER_PRESETS.filter((o) => o.value !== "none");
+
+/** Auto-lock fires this long before the timer hits 0 (the host also waits
+ *  a grace period past 0 before advancing, see useHostAutomation) */
+const AUTO_LOCK_LEAD_MS = 1500;
+/** Saw the timer start within this window: count down from that moment
+ *  rather than trusting phase_ends_at, which was stamped by the host's clock */
+const FRESH_WINDOW_MS = 3000;
+
 /**
  * Submission: the story preview owns the stage; everything else is a stepped
  * panel beside it (Track → Cut → Look), so controls never crowd the preview.
@@ -63,7 +74,7 @@ export default function SubmissionPhase({ room, me, players, submissions, isHost
   const [startSec, setStartSec] = useState(0);
   const [previewStart, setPreviewStart] = useState(0);
   // Sticker preset/position/size + photo filter, edited right on the story
-  const [draft, setDraft] = useState<StoryLook>(() => (mine ? lookOf(mine) : DEFAULT_LOOK));
+  const [draft, setDraft] = useState<StoryLook>(() => (mine ? lookOf(mine) : NO_STICKER_LOOK));
   const look = useMemo(() => (mine ? lookOf(mine) : draft), [mine, draft]);
   const editing = !mine;
   const patchLook = useCallback((p: Partial<StoryLook>) => setDraft((d) => ({ ...d, ...p })), []);
@@ -96,7 +107,7 @@ export default function SubmissionPhase({ room, me, players, submissions, isHost
       setStep("cut"); // next step: choose the part of the song
   };
 
-  const run = async (fn: () => Promise<void>, success?: string) => {
+  const run = async (fn: () => Promise<unknown>, success?: string) => {
     setBusy(true);
     try {
       await fn();
@@ -107,6 +118,86 @@ export default function SubmissionPhase({ room, me, players, submissions, isHost
       setBusy(false);
     }
   };
+
+  /* ------------------------------ lock in ------------------------------ */
+  // One timer period = one photo of one round (a photo skip restarts the clock)
+  const periodKey = `${room.round}|${room.image_url ?? ""}|${room.phase_ends_at ?? ""}`;
+  /** A lock-in request is on the wire (manual or auto): the other one waits */
+  const inFlight = useRef<"manual" | "auto" | null>(null);
+  /** periodKey we locked in for, set as soon as the write succeeds (before
+   *  realtime delivers `mine`); cleared by "Change my song" */
+  const lockedKey = useRef("");
+  /** periodKey the auto-lock already fired for: it fires once per period */
+  const autoFiredKey = useRef("");
+  const [autoLocking, setAutoLocking] = useState(false);
+
+  const lockIn = async () => {
+    if (!selected || inFlight.current) return;
+    inFlight.current = "manual";
+    const key = periodKey;
+    await run(async () => {
+      try {
+        await submitSong(room, me.id, selected, startSec, draft);
+        lockedKey.current = key;
+      } finally {
+        inFlight.current = null;
+      }
+    }, "Locked in 🔒");
+  };
+
+  const changeSong = () =>
+    run(async () => {
+      await withdrawSong(room, me.id);
+      lockedKey.current = "";
+    });
+
+  /** Timer about to run out: lock in the song they last picked (with its cut
+   *  and the story look as it stands), so nobody ends the round empty-handed */
+  const autoLock = useEffectEvent(async (key: string) => {
+    if (autoFiredKey.current === key || key !== periodKey) return;
+    autoFiredKey.current = key;
+    const track = selected;
+    // Never opened a song, already locked in, or a manual lock-in is landing
+    if (!track || mine || inFlight.current || lockedKey.current === key) return;
+    if (room.phase !== "SUBMISSION") return;
+    inFlight.current = "auto";
+    setAutoLocking(true);
+    setSearchOpen(false);
+    try {
+      const landed = await submitSong(room, me.id, track, startSec, draft, { auto: true });
+      if (landed) {
+        lockedKey.current = key;
+        toast.success(`Time's up — locked in ${track.title}`, { id: "submission" });
+      }
+    } catch (e) {
+      toast.error(`Time's up — couldn't lock in ${track.title}: ${(e as Error).message}`, { id: "submission" });
+    } finally {
+      inFlight.current = null;
+      setAutoLocking(false);
+    }
+  });
+
+  // When this player first saw the current timer, and how long it had left then
+  const seen = useRef({ key: "", at: 0, left: 0 });
+  const endsAt = room.phase_ends_at;
+  const totalMs = room.settings.submitSeconds * 1000;
+  const inSubmission = room.phase === "SUBMISSION";
+  useEffect(() => {
+    if (!inSubmission || !endsAt) return; // no timer: nothing to auto-lock
+    const now = Date.now();
+    const endsMs = new Date(endsAt).getTime();
+    if (!Number.isFinite(endsMs)) return;
+    if (seen.current.key !== periodKey) seen.current = { key: periodKey, at: now, left: endsMs - now };
+    const s = seen.current;
+    // Saw the timer start live: count down from that moment, so a phone whose
+    // clock runs behind the host's still locks in on time. Joined mid-round
+    // (reload): all we have is the timestamp.
+    const fresh = totalMs > 0 && s.left >= totalMs - FRESH_WINDOW_MS;
+    const deadline = fresh ? s.at + Math.min(s.left, totalMs) : endsMs;
+    const key = periodKey;
+    const id = setTimeout(() => void autoLock(key), Math.max(0, deadline - AUTO_LOCK_LEAD_MS - now));
+    return () => clearTimeout(id);
+  }, [inSubmission, endsAt, totalMs, periodKey]);
 
   const skipsLeft = room.settings.skips < 0 ? Infinity : room.settings.skips - room.skips_used;
   // Skipping the photo is a vote: it needs 2/3 of the active players
@@ -125,6 +216,7 @@ export default function SubmissionPhase({ room, me, players, submissions, isHost
   );
 
   const stickerMoved = look.x !== null || look.y !== null || look.scale !== 1 || look.rotation !== 0;
+  const stickerOn = look.sticker !== "none";
 
   return (
     <div className="grid items-start gap-x-8 gap-y-5 md:grid-cols-[minmax(0,1fr)_minmax(0,400px)]">
@@ -222,7 +314,7 @@ export default function SubmissionPhase({ room, me, players, submissions, isHost
               <p className="text-sm text-white/60">Waiting for everyone else…</p>
               <button
                 disabled={busy}
-                onClick={() => run(() => withdrawSong(room, me.id))}
+                onClick={changeSong}
                 className="key w-fit px-4 py-2 text-sm disabled:opacity-50"
               >
                 <Unlock size={14} aria-hidden /> Change my song
@@ -329,25 +421,38 @@ export default function SubmissionPhase({ room, me, players, submissions, isHost
 
                   {step === "look" && (
                     <div className="flex flex-col gap-2.5">
-                      <div className="flex items-center justify-between">
-                        <span className="kicker text-white/55">Music sticker</span>
-                        {stickerMoved && (
-                          <button
-                            onClick={() => patchLook({ x: null, y: null, scale: 1, rotation: 0 })}
-                            className="text-xs font-semibold text-white/60 underline-offset-2 hover:text-white hover:underline"
-                          >
-                            Reset position
-                          </button>
-                        )}
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="kicker text-white/55">
+                          {stickerOn ? "Music sticker" : "Add a music sticker"}
+                        </span>
+                        <span className="flex items-center gap-3">
+                          {stickerOn && stickerMoved && (
+                            <button
+                              onClick={() => patchLook({ x: null, y: null, scale: 1, rotation: 0 })}
+                              className="text-xs font-semibold text-white/60 underline-offset-2 hover:text-white hover:underline"
+                            >
+                              Reset position
+                            </button>
+                          )}
+                          {stickerOn && (
+                            <button
+                              onClick={() => patchLook({ sticker: "none" })}
+                              className="flex items-center gap-1 text-xs font-semibold text-white/60 underline-offset-2 hover:text-white hover:underline"
+                            >
+                              <X size={12} aria-hidden /> Remove
+                            </button>
+                          )}
+                        </span>
                       </div>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        {STICKER_PRESETS.map((o) => (
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {STICKER_STYLES.map((o) => (
                           <button
                             key={o.value}
                             onClick={() => patchLook({ sticker: o.value })}
                             aria-pressed={look.sticker === o.value}
                             className="key py-2 text-sm"
                           >
+                            {!stickerOn && <Plus size={13} aria-hidden />}
                             {o.label}
                           </button>
                         ))}
@@ -365,7 +470,7 @@ export default function SubmissionPhase({ room, me, players, submissions, isHost
                           </button>
                         ))}
                       </div>
-                      {look.sticker !== "none" && (
+                      {stickerOn && (
                         <p className="text-[11px] text-white/45">
                           Drag the sticker on the story. Tap it for handles; on a phone, pinch to resize and twist to rotate.
                         </p>
@@ -375,13 +480,25 @@ export default function SubmissionPhase({ room, me, players, submissions, isHost
                 </motion.div>
               </AnimatePresence>
 
+              {selected && !stickerOn && step !== "look" && (
+                <button
+                  onClick={() => setStep("look")}
+                  className="-mb-1 self-center text-xs font-semibold text-white/55 underline-offset-2 hover:text-white hover:underline"
+                >
+                  No music sticker yet · add one in Look
+                </button>
+              )}
               <MagneticButton
-                disabled={!selected || busy}
-                onClick={() => selected && run(() => submitSong(room, me.id, selected, startSec, draft), "Locked in 🔒")}
+                disabled={!selected || busy || autoLocking}
+                onClick={() => void lockIn()}
                 className="flex items-center justify-center gap-2 rounded-2xl py-3.5 text-xl"
               >
-                {busy ? <Loader2 size={20} className="animate-spin" aria-hidden /> : <Lock size={20} aria-hidden />}
-                Lock in
+                {busy || autoLocking ? (
+                  <Loader2 size={20} className="animate-spin" aria-hidden />
+                ) : (
+                  <Lock size={20} aria-hidden />
+                )}
+                {autoLocking ? "Time's up…" : "Lock in"}
               </MagneticButton>
             </motion.div>
           )}
