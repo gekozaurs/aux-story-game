@@ -5,6 +5,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { Heart, MoreHorizontal, Pause, Play, RotateCcw, Send, User, X } from "lucide-react";
 import MusicSticker from "./MusicSticker";
 import StoryImage from "./StoryImage";
+import MagneticButton from "./game/MagneticButton";
 import {
   DEFAULT_LOOK,
   FILTERS,
@@ -54,6 +55,9 @@ interface Props {
   /** Sound is actually coming out (playing, not buffering/muted): animates the sticker */
   stickerLive?: boolean;
   showTap: boolean;
+  /** The browser refused to start playback on its own (autoplay policy):
+   *  the one-tap fallback says so instead of a neutral "ready" prompt */
+  blocked?: boolean;
   error?: string | null;
   onTogglePlay: () => void;
   onTap: () => void;
@@ -76,6 +80,13 @@ const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n
 const deg = (rad: number) => (rad * 180) / Math.PI;
 const dist = (a: Pt, b: Pt) => Math.hypot(a.x - b.x, a.y - b.y);
 const angle = (a: Pt, b: Pt) => deg(Math.atan2(b.y - a.y, b.x - a.x));
+
+/** Tells the custom cursor a sticker gesture is in progress (html[data-gesturing]) */
+function setGesturing(on: boolean) {
+  const d = document.documentElement.dataset;
+  if (on) d.gesturing = "";
+  else delete d.gesturing;
+}
 
 /** Snap a value to a target with hysteresis (`wasSnapped` = it sat on the target last frame) */
 function snapTo(v: number, target: number, inside: number, outside: number, wasSnapped: boolean) {
@@ -100,6 +111,7 @@ function StoryCard({
   playing,
   stickerLive = playing,
   showTap,
+  blocked = false,
   error,
   onTogglePlay,
   onTap,
@@ -173,7 +185,13 @@ function StoryCard({
   const schedule = () => {
     if (!raf.current) raf.current = requestAnimationFrame(paint);
   };
-  useEffect(() => () => cancelAnimationFrame(raf.current), []);
+  useEffect(
+    () => () => {
+      cancelAnimationFrame(raf.current);
+      setGesturing(false);
+    },
+    []
+  );
 
   const toPct = (p: Pt) => {
     const r = rect.current!;
@@ -222,6 +240,7 @@ function StoryCard({
     cancelAnimationFrame(raf.current);
     raf.current = 0;
     gesture.current = null;
+    setGesturing(false); // custom cursor leaves its grab state
     paint(); // hides the guides
     const v = live.current;
     editor?.onChange({
@@ -239,6 +258,7 @@ function StoryCard({
     const p = { x: e.clientX, y: e.clientY };
 
     if (kind) {
+      setGesturing(true);
       frameRef.current!.setPointerCapture(e.pointerId);
       rect.current = frameRef.current!.getBoundingClientRect();
       pointers.current.set(e.pointerId, p);
@@ -352,7 +372,7 @@ function StoryCard({
       onPointerUp={onUp}
       onPointerCancel={onUp}
       style={editor ? { touchAction: "pan-y" } : undefined}
-      className="immersive relative mx-auto aspect-[9/16] h-[min(56svh,520px)] max-w-full select-none overflow-hidden rounded-[22px] border-2 border-[var(--ink)] bg-neutral-900 text-white shadow-[6px_6px_0_var(--shadow-ink)] md:h-[min(74vh,660px)]"
+      className="immersive relative mx-auto aspect-[9/16] h-[min(66svh,600px)] max-w-full select-none overflow-hidden rounded-[22px] border-2 border-[var(--ink)] bg-neutral-900 text-white shadow-[6px_6px_0_var(--shadow-ink)] md:h-[min(80vh,760px)]"
     >
       {imageUrl ? (
         <StoryImage key={imageUrl} src={imageUrl} filter={filterCss(look.filter)} />
@@ -501,19 +521,48 @@ function StoryCard({
         <Send size={22} aria-hidden />
       </div>
 
-      {/* Autoplay-safe "Tap to Play" overlay */}
-      {showTap && (
-        <button
-          data-nopress
-          onClick={onTap}
-          className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-black/40 backdrop-blur-sm"
-        >
-          <span className="flex h-16 w-16 items-center justify-center rounded-full bg-white text-black">
-            <Play size={26} fill="currentColor" className="ml-0.5" aria-hidden />
-          </span>
-          <span className="text-sm font-semibold tracking-wide">Tap to Play</span>
-        </button>
-      )}
+      {/* Autoplay-safe one-tap fallback, in the game's print style. The whole
+          scrim is a tap target; the button is the visible / keyboard one. */}
+      <AnimatePresence>
+        {showTap && (
+          <motion.div
+            key="tap"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0, pointerEvents: "none" }}
+            transition={{ duration: 0.2, ease: "easeOut" }}
+            onClick={onTap}
+            className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-4 bg-[color-mix(in_oklab,var(--ink)_55%,transparent)] px-6 text-center backdrop-blur-sm"
+          >
+            <motion.span
+              initial={{ opacity: 0, scale: 1.4, rotate: -10 }}
+              animate={{ opacity: 1, scale: 1, rotate: -4 }}
+              transition={{ type: "spring", bounce: 0.45, duration: 0.45, delay: 0.05 }}
+              className="stamp"
+            >
+              {blocked ? "Your browser hit pause" : "Ready when you are"}
+            </motion.span>
+            <motion.div
+              initial={{ opacity: 0, y: 12, scale: 0.9 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              transition={{ type: "spring", bounce: 0.4, duration: 0.5, delay: 0.1 }}
+            >
+              <MagneticButton
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onTap();
+                }}
+                className="flex items-center gap-3 rounded-2xl px-8 py-4 text-2xl"
+              >
+                <Play size={22} fill="currentColor" aria-hidden /> Play
+              </MagneticButton>
+            </motion.div>
+            <p className="max-w-[220px] text-xs font-medium text-white/75 drop-shadow">
+              {blocked ? "One tap and the track drops." : "Tap to hear the track."}
+            </p>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {error && (
         <div className="absolute inset-x-6 top-24 z-30 rounded-xl bg-red-500/80 px-3 py-2 text-center text-xs font-medium backdrop-blur">

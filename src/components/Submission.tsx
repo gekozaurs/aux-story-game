@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Loader2, Lock, RefreshCw, Search, SkipForward, Unlock } from "lucide-react";
+import { useCallback, useId, useMemo, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
+import { Loader2, Lock, Music2, RefreshCw, Scissors, Search, SkipForward, Sparkles, Unlock } from "lucide-react";
 import {
   DEFAULT_LOOK,
   FILTERS,
@@ -14,18 +15,15 @@ import {
   type TrackResult,
 } from "@/types/game";
 import type { StoryEditor } from "./StoryCard";
-import {
-  advanceFromSubmission,
-  submitSong,
-  toggleSkipVote,
-  withdrawSong,
-} from "@/lib/actions";
+import { advanceFromSubmission, submitSong, toggleSkipVote, withdrawSong } from "@/lib/actions";
 import { fmtTime, skipThreshold } from "@/lib/utils";
 import { toast } from "sonner";
 import StoryPlayer from "./StoryPlayer";
 import Scrubber from "./Scrubber";
 import Timer from "./Timer";
-import PlayerList from "./PlayerList";
+import MagneticButton from "./game/MagneticButton";
+import ReadyDeck from "./game/ReadyDeck";
+import SongSearchOverlay from "./game/SongSearchOverlay";
 
 interface Props {
   room: Room;
@@ -35,26 +33,32 @@ interface Props {
   isHost: boolean;
 }
 
+type Step = "track" | "cut" | "look";
+const STEPS: { key: Step; label: string; icon: typeof Music2 }[] = [
+  { key: "track", label: "Track", icon: Music2 },
+  { key: "cut", label: "Cut", icon: Scissors },
+  { key: "look", label: "Look", icon: Sparkles },
+];
+
 const durOf = (t: TrackResult) => (t.durationSec > 0 ? t.durationSec : 240);
 
-export default function SubmissionPhase({
-  room,
-  me,
-  players,
-  submissions,
-  isHost,
-}: Props) {
+/**
+ * Submission: the story preview owns the stage; everything else is a stepped
+ * panel beside it (Track → Cut → Look), so controls never crowd the preview.
+ * Song search opens full screen over a blurred game.
+ */
+export default function SubmissionPhase({ room, me, players, submissions, isHost }: Props) {
   const snippet = room.settings.snippetSeconds;
   const roundSubs = submissions.filter((s) => s.round === room.round);
   const mine = roundSubs.find((s) => s.player_id === me.id);
-  const lockedIds = new Set(roundSubs.map((s) => s.player_id));
+  const lockedIds = useMemo(
+    () => new Set(submissions.filter((s) => s.round === room.round).map((s) => s.player_id)),
+    [submissions, room.round]
+  );
   const active = players.filter((p) => p.active);
-  const lockedCount = active.filter((p) => lockedIds.has(p.id)).length;
 
-  const [query, setQuery] = useState("");
-  const [results, setResults] = useState<TrackResult[]>([]);
-  const [isMock, setIsMock] = useState(false);
-  const [searching, setSearching] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [step, setStep] = useState<Step>("track");
   const [selected, setSelected] = useState<TrackResult | null>(null);
   const [startSec, setStartSec] = useState(0);
   const [previewStart, setPreviewStart] = useState(0);
@@ -79,40 +83,17 @@ export default function SubmissionPhase({
     [editing, patchLook]
   );
   const [busy, setBusy] = useState(false);
+  const tabsId = useId();
 
-  // Debounced song search
-  useEffect(() => {
-    const ctrl = new AbortController();
-    const t = setTimeout(
-      async () => {
-        setSearching(true);
-        try {
-          const r = await fetch(`/api/music/search?q=${encodeURIComponent(query)}`, {
-            signal: ctrl.signal,
-          });
-          const j = await r.json();
-          setResults(j.results ?? []);
-          setIsMock(Boolean(j.mock));
-        } catch {
-          /* aborted or offline */
-        } finally {
-          if (!ctrl.signal.aborted) setSearching(false);
-        }
-      },
-      query ? 350 : 0
-    );
-    return () => {
-      clearTimeout(t);
-      ctrl.abort();
-    };
-  }, [query]);
-
+  const closeSearch = () => setSearchOpen(false);
   const pick = (t: TrackResult) => {
-    setSelected(t);
-    const maxStart = Math.max(0, durOf(t) - snippet);
-    const s = Math.min(maxStart, Math.round(durOf(t) * 0.3));
-    setStartSec(s);
-    setPreviewStart(s);
+      setSelected(t);
+      const maxStart = Math.max(0, durOf(t) - snippet);
+      const s = Math.min(maxStart, Math.round(durOf(t) * 0.3));
+      setStartSec(s);
+      setPreviewStart(s);
+      setSearchOpen(false);
+      setStep("cut"); // next step: choose the part of the song
   };
 
   const run = async (fn: () => Promise<void>, success?: string) => {
@@ -138,30 +119,22 @@ export default function SubmissionPhase({
       mine
         ? { videoId: mine.video_id, title: mine.title, artist: mine.artist, thumbnail: mine.thumbnail }
         : selected
-        ? {
-            videoId: selected.videoId,
-            title: selected.title,
-            artist: selected.artist,
-            thumbnail: selected.thumbnail,
-          }
+        ? { videoId: selected.videoId, title: selected.title, artist: selected.artist, thumbnail: selected.thumbnail }
         : null,
     [mine, selected]
   );
 
-  const chip = (on: boolean) =>
-    `rounded-xl px-1.5 py-2 text-xs font-medium transition ${
-      on ? "bg-white text-black" : "bg-white/[0.06] text-white/70 hover:bg-white/[0.1]"
-    } ${!editing && !on ? "opacity-40" : ""}`;
+  const stickerMoved = look.x !== null || look.y !== null || look.scale !== 1 || look.rotation !== 0;
 
   return (
-    <div className="grid gap-x-6 gap-y-4 md:grid-cols-[minmax(0,380px)_1fr]">
-      {/* Header spans both columns so the story sits high on phones */}
-      <div className="flex flex-wrap items-center justify-between gap-2 md:col-span-2">
+    <div className="grid items-start gap-x-8 gap-y-5 md:grid-cols-[minmax(0,1fr)_minmax(0,400px)]">
+      {/* HUD */}
+      <header className="flex flex-wrap items-end justify-between gap-3 md:col-span-2">
         <div>
-          <p className="text-[13px] font-medium tabular-nums text-white/55">
+          <p className="kicker tabular-nums text-white/55">
             Round {room.round} of {room.settings.rounds}
           </p>
-          <h2 className="display display-skew text-3xl">Pick the perfect song</h2>
+          <h2 className="display display-skew print-shadow text-4xl sm:text-5xl">Pick the perfect song</h2>
         </div>
         <div className="flex items-center gap-2">
           {room.settings.skips !== 0 && (
@@ -170,31 +143,25 @@ export default function SubmissionPhase({
               onClick={() =>
                 run(
                   () => toggleSkipVote(room.code, me.id, !iVotedSkip),
-                  iVotedSkip
-                    ? "Skip vote removed"
-                    : `Voted to skip · ${skipVoters.length + 1}/${skipNeeded} needed`
+                  iVotedSkip ? "Skip vote removed" : `Voted to skip · ${skipVoters.length + 1}/${skipNeeded} needed`
                 )
               }
               title={
-                Number.isFinite(skipsLeft)
-                  ? `${skipsLeft} skip${skipsLeft === 1 ? "" : "s"} left this round`
-                  : undefined
+                Number.isFinite(skipsLeft) ? `${skipsLeft} skip${skipsLeft === 1 ? "" : "s"} left this round` : undefined
               }
-              className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm transition disabled:opacity-40 ${
-                iVotedSkip
-                  ? "bg-pink-500/25 text-pink-200 ring-1 ring-pink-400/60"
-                  : "chip text-white/80 hover:bg-white/10"
-              }`}
+              aria-pressed={iVotedSkip}
+              className="key px-3 py-1.5 text-sm disabled:opacity-40"
             >
-              <RefreshCw size={14} />
-              {iVotedSkip ? "Voted to skip" : "Skip photo"} ({skipVoters.length}/{skipNeeded})
+              <RefreshCw size={14} aria-hidden />
+              {iVotedSkip ? "Voted skip" : "Skip photo"} ({skipVoters.length}/{skipNeeded})
             </button>
           )}
           <Timer endsAt={room.phase_ends_at} />
         </div>
-      </div>
+      </header>
 
-      <div className="flex flex-col items-center gap-3">
+      {/* Stage: the story preview, big */}
+      <section className="stage flex flex-col items-center md:row-span-2" aria-label="Story preview">
         <StoryPlayer
           imageUrl={room.image_url}
           track={storyTrack}
@@ -204,9 +171,8 @@ export default function SubmissionPhase({
           look={look}
           editor={editor}
         />
-
         {/* Filter dots (tap or swipe the photo) */}
-        <div className="flex items-center gap-1.5" role="tablist" aria-label="Photo filter">
+        <div className="flex items-center gap-1" role="tablist" aria-label="Photo filter">
           {FILTERS.map((f) => (
             <button
               key={f.key}
@@ -216,179 +182,241 @@ export default function SubmissionPhase({
               title={f.label}
               disabled={!editing}
               onClick={() => patchLook({ filter: f.key })}
-              className="px-1.5 py-[18px]"
+              className="px-1.5 py-3"
             >
               <span
-                className={`block h-2 rounded-full transition-[width,background-color] duration-200 ease-out ${
-                  look.filter === f.key ? "w-5 bg-white" : "w-2 bg-white/35"
+                className={`block h-2.5 rounded-full border-2 border-ink transition-[width,background-color] duration-200 ease-out ${
+                  look.filter === f.key ? "w-7 bg-edge" : "w-2.5 bg-surface"
                 }`}
               />
             </button>
           ))}
         </div>
+      </section>
 
-        <div className="glass flex w-full max-w-[380px] flex-col gap-2.5 rounded-2xl p-3">
-          <div className="flex items-center justify-between text-[13px] font-medium text-white/55">
-            <span>Music sticker</span>
-            {editing &&
-              (look.x !== null || look.y !== null || look.scale !== 1 || look.rotation !== 0) && (
-                <button
-                  onClick={() => patchLook({ x: null, y: null, scale: 1, rotation: 0 })}
-                  className="text-[11px] normal-case tracking-normal text-white/60 hover:text-white"
-                >
-                  Reset sticker
-                </button>
-              )}
-          </div>
-          <div className="grid grid-cols-4 gap-1.5">
-            {STICKER_PRESETS.map((o) => (
+      {/* Control panel */}
+      <section className="flex min-w-0 flex-col gap-4">
+        <AnimatePresence mode="wait" initial={false}>
+          {mine ? (
+            <motion.div
+              key="locked"
+              initial={{ opacity: 0, scale: 0.94, rotate: -2 }}
+              animate={{ opacity: 1, scale: 1, rotate: 0 }}
+              exit={{ opacity: 0, scale: 0.96 }}
+              transition={{ type: "spring", bounce: 0.35, duration: 0.5 }}
+              className="glass flex flex-col gap-4 rounded-3xl p-5"
+            >
+              <span className="stamp-slam stamp stamp-glow w-fit text-lg">
+                <Lock size={16} aria-hidden /> Locked in
+              </span>
+              <div className="flex items-center gap-3">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={mine.thumbnail} alt="" className="h-14 w-14 shrink-0 rounded-xl border-2 border-ink object-cover" />
+                <div className="min-w-0">
+                  <p className="truncate font-bold">{mine.title}</p>
+                  <p className="truncate text-sm text-white/60">
+                    {mine.artist} · from {fmtTime(mine.start_sec)}
+                  </p>
+                </div>
+              </div>
+              <p className="text-sm text-white/60">Waiting for everyone else…</p>
               <button
-                key={o.value}
-                disabled={!editing}
-                onClick={() => patchLook({ sticker: o.value })}
-                className={chip(look.sticker === o.value)}
+                disabled={busy}
+                onClick={() => run(() => withdrawSong(room, me.id))}
+                className="key w-fit px-4 py-2 text-sm disabled:opacity-50"
               >
-                {o.label}
+                <Unlock size={14} aria-hidden /> Change my song
               </button>
-            ))}
-          </div>
-          {editing && look.sticker !== "none" && (
-            <p className="text-[11px] text-white/45">
-              Tap the sticker for handles. On a phone, pinch to resize and twist to rotate.
-            </p>
+            </motion.div>
+          ) : (
+            <motion.div
+              key="edit"
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              className="glass flex flex-col gap-4 rounded-3xl p-4"
+            >
+              {/* Stepped tabs */}
+              <div role="tablist" aria-label="Build your story" className="grid grid-cols-3 gap-1.5 rounded-2xl border-2 border-ink bg-surface-2 p-1">
+                {STEPS.map((s, i) => {
+                  const on = step === s.key;
+                  const done = (s.key === "track" && selected) || (s.key === "cut" && selected && step === "look");
+                  return (
+                    <button
+                      key={s.key}
+                      role="tab"
+                      aria-selected={on}
+                      onClick={() => setStep(s.key)}
+                      className="relative flex items-center justify-center gap-1.5 rounded-xl py-2 text-sm font-bold"
+                    >
+                      {on && (
+                        <motion.span
+                          layoutId={`${tabsId}-pill`}
+                          className="absolute inset-0 rounded-xl border-2 border-ink bg-edge shadow-[0_3px_0_var(--shadow-ink)]"
+                          transition={{ type: "spring", bounce: 0.25, duration: 0.4 }}
+                        />
+                      )}
+                      <span className={`relative flex items-center gap-1.5 ${on ? "text-on-edge" : ""}`}>
+                        <span className="font-display text-base">{i + 1}</span>
+                        {done && !on ? <span aria-label="done">✓</span> : <s.icon size={14} aria-hidden />}
+                        {s.label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <AnimatePresence mode="popLayout" initial={false}>
+                <motion.div
+                  key={step}
+                  role="tabpanel"
+                  initial={{ opacity: 0, x: 24 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{ opacity: 0, x: -24 }}
+                  transition={{ type: "spring", bounce: 0, duration: 0.3 }}
+                  className="flex min-h-[148px] flex-col gap-3"
+                >
+                  {step === "track" &&
+                    (selected ? (
+                      <div className="flex flex-col gap-3">
+                        <div className="chip flex items-center gap-3 rounded-2xl p-2.5">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src={selected.thumbnail} alt="" className="h-14 w-14 shrink-0 rounded-xl border-2 border-ink object-cover" />
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate font-bold">{selected.title}</p>
+                            <p className="truncate text-sm text-white/60">{selected.artist}</p>
+                          </div>
+                        </div>
+                        <div className="flex gap-2">
+                          <button onClick={() => setSearchOpen(true)} className="key flex-1 py-2.5 text-sm">
+                            <Search size={14} aria-hidden /> Change track
+                          </button>
+                          <button onClick={() => setStep("cut")} className="key flex-1 py-2.5 text-sm">
+                            <Scissors size={14} aria-hidden /> Pick the cut
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <button
+                        onClick={() => setSearchOpen(true)}
+                        data-nopress
+                        className="card-hover group flex flex-1 flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-ink/60 p-6 text-center hover:border-ink"
+                      >
+                        <span className="flex h-12 w-12 items-center justify-center rounded-full border-2 border-ink bg-edge text-on-edge shadow-[0_3px_0_var(--shadow-ink)] transition-transform group-hover:-rotate-12">
+                          <Search size={20} aria-hidden />
+                        </span>
+                        <span className="display text-2xl">Search a song</span>
+                        <span className="text-xs text-white/55">Any song, any artist</span>
+                      </button>
+                    ))}
+
+                  {step === "cut" &&
+                    (selected ? (
+                      <Scrubber
+                        duration={durOf(selected)}
+                        snippetSec={snippet}
+                        startSec={startSec}
+                        seed={selected.videoId}
+                        onChange={setStartSec}
+                        onCommit={(v) => {
+                          setStartSec(v);
+                          setPreviewStart(v);
+                        }}
+                      />
+                    ) : (
+                      <EmptyStep onSearch={() => setSearchOpen(true)} text="Pick a track first, then choose its best part." />
+                    ))}
+
+                  {step === "look" && (
+                    <div className="flex flex-col gap-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="kicker text-white/55">Music sticker</span>
+                        {stickerMoved && (
+                          <button
+                            onClick={() => patchLook({ x: null, y: null, scale: 1, rotation: 0 })}
+                            className="text-xs font-semibold text-white/60 underline-offset-2 hover:text-white hover:underline"
+                          >
+                            Reset position
+                          </button>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {STICKER_PRESETS.map((o) => (
+                          <button
+                            key={o.value}
+                            onClick={() => patchLook({ sticker: o.value })}
+                            aria-pressed={look.sticker === o.value}
+                            className="key py-2 text-sm"
+                          >
+                            {o.label}
+                          </button>
+                        ))}
+                      </div>
+                      <span className="kicker mt-1 text-white/55">Filter</span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {FILTERS.map((f) => (
+                          <button
+                            key={f.key}
+                            onClick={() => patchLook({ filter: f.key })}
+                            aria-pressed={look.filter === f.key}
+                            className="key rounded-full px-3 py-1 text-xs"
+                          >
+                            {f.label}
+                          </button>
+                        ))}
+                      </div>
+                      {look.sticker !== "none" && (
+                        <p className="text-[11px] text-white/45">
+                          Drag the sticker on the story. Tap it for handles; on a phone, pinch to resize and twist to rotate.
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </motion.div>
+              </AnimatePresence>
+
+              <MagneticButton
+                disabled={!selected || busy}
+                onClick={() => selected && run(() => submitSong(room, me.id, selected, startSec, draft), "Locked in 🔒")}
+                className="flex items-center justify-center gap-2 rounded-2xl py-3.5 text-xl"
+              >
+                {busy ? <Loader2 size={20} className="animate-spin" aria-hidden /> : <Lock size={20} aria-hidden />}
+                Lock in
+              </MagneticButton>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <div className="flex flex-col gap-2">
+          <ReadyDeck players={players} doneIds={lockedIds} hostId={room.host_id} meId={me.id} label="Locked in" />
+          {isHost && (
+            <button
+              onClick={() => run(() => advanceFromSubmission(room, roundSubs))}
+              className="key w-fit self-end px-3 py-1.5 text-xs"
+            >
+              <SkipForward size={12} aria-hidden /> Skip ahead
+            </button>
           )}
         </div>
-      </div>
+      </section>
 
-      <div className="flex min-w-0 flex-col gap-4">
-        {mine ? (
-          <div className="glass flex flex-col gap-3 rounded-3xl p-5">
-            <div className="flex items-center gap-2 text-emerald-300">
-              <Lock size={16} />
-              <span className="font-semibold">Locked in</span>
-            </div>
-            <p className="text-sm text-white/70">
-              {mine.title} · starts at {fmtTime(mine.start_sec)}. Waiting for everyone else...
-            </p>
-            <button
-              disabled={busy}
-              onClick={() => run(() => withdrawSong(room, me.id))}
-              className="flex w-fit items-center gap-1.5 rounded-full bg-white/10 px-4 py-2 text-sm hover:bg-white/20 disabled:opacity-50"
-            >
-              <Unlock size={14} /> Change my song
-            </button>
-          </div>
-        ) : (
-          <>
-            <div className="relative">
-              <Search
-                size={18}
-                className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-white/40"
-              />
-              <input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search a song or artist"
-                className="chip w-full rounded-2xl py-3.5 pl-11 pr-4 text-base outline-none placeholder:text-white/40 focus-visible:outline-2 focus-visible:outline-offset-2"
-              />
-              {searching && (
-                <Loader2
-                  size={16}
-                  className="absolute right-4 top-1/2 -translate-y-1/2 animate-spin text-white/50"
-                />
-              )}
-            </div>
+      <SongSearchOverlay
+        open={searchOpen}
+        onClose={closeSearch}
+        onPick={pick}
+        selectedId={selected?.videoId ?? null}
+      />
+    </div>
+  );
+}
 
-            {isMock && (
-              <p className="text-xs text-white/40">
-                Showing demo tracks. Add a YOUTUBE_API_KEY to search any song.
-              </p>
-            )}
-
-            <ul className="no-scrollbar flex max-h-[34dvh] flex-col gap-2 overflow-y-auto">
-              {results.length === 0 && !searching && (
-                <li className="py-6 text-center text-sm text-white/40">
-                  {query ? "No results. Try something else." : "Search for any song to get started."}
-                </li>
-              )}
-              {results.map((t) => (
-                <li key={t.videoId}>
-                  <button
-                    onClick={() => pick(t)}
-                    className={`flex w-full items-center gap-3 rounded-2xl p-2 text-left transition ${
-                      selected?.videoId === t.videoId
-                        ? "bg-white/15 ring-1 ring-pink-400/60"
-                        : "bg-white/5 hover:bg-white/10"
-                    }`}
-                  >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={t.thumbnail}
-                      alt=""
-                      className="h-12 w-12 shrink-0 rounded-xl object-cover"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium">{t.title}</p>
-                      <p className="truncate text-xs text-white/50">{t.artist}</p>
-                    </div>
-                    <span className="text-xs tabular-nums text-white/40">
-                      {t.durationSec ? fmtTime(t.durationSec) : ""}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-
-            {selected && (
-              <Scrubber
-                duration={durOf(selected)}
-                snippetSec={snippet}
-                startSec={startSec}
-                seed={selected.videoId}
-                onChange={setStartSec}
-                onCommit={(v) => {
-                  setStartSec(v);
-                  setPreviewStart(v);
-                }}
-              />
-            )}
-
-            <button
-              disabled={!selected || busy}
-              onClick={() =>
-                selected && run(() => submitSong(room, me.id, selected, startSec, draft), "Locked in 🔒")
-              }
-              className="btn-primary flex items-center justify-center gap-2 rounded-2xl py-3.5 text-base font-semibold disabled:opacity-40"
-            >
-              {busy ? <Loader2 size={18} className="animate-spin" /> : <Lock size={18} />}
-              Lock in
-            </button>
-          </>
-        )}
-
-
-        <div>
-          <div className="mb-2 flex items-center justify-between text-sm">
-            <span className="font-semibold text-white/70">
-              {lockedCount} / {active.length} locked in
-            </span>
-            {isHost && (
-              <button
-                onClick={() => run(() => advanceFromSubmission(room, roundSubs))}
-                className="flex items-center gap-1 text-xs text-white/50 hover:text-white"
-              >
-                <SkipForward size={12} /> Skip ahead
-              </button>
-            )}
-          </div>
-          <PlayerList
-            players={players}
-            hostId={room.host_id}
-            meId={me.id}
-            doneIds={lockedIds}
-          />
-        </div>
-      </div>
+function EmptyStep({ text, onSearch }: { text: string; onSearch: () => void }) {
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed border-line p-5 text-center">
+      <p className="text-sm text-white/60">{text}</p>
+      <button onClick={onSearch} className="key px-4 py-2 text-sm">
+        <Search size={14} aria-hidden /> Search a song
+      </button>
     </div>
   );
 }

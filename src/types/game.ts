@@ -126,6 +126,8 @@ export interface RoomSettings {
   /** Legacy host-pasted URL list. Replaced by room_images; no longer used. */
   customPool: string[];
   anonymous: boolean; // hide who made each story until the final reveal
+  /** Round Complete: show the ranked hearts leaderboard (host toggle). Missing = off. */
+  showRoundLeaderboard?: boolean;
 }
 
 export const DEFAULT_SETTINGS: RoomSettings = {
@@ -136,6 +138,7 @@ export const DEFAULT_SETTINGS: RoomSettings = {
   vibe: "all",
   customPool: [],
   anonymous: false,
+  showRoundLeaderboard: false,
 };
 
 export interface Room {

@@ -166,29 +166,8 @@ export const CodeSlots = memo(
 );
 
 /* ------------------------------------------------------------------ */
-/* BPM equalizer behind the title                                      */
+/* Tempo                                                               */
 /* ------------------------------------------------------------------ */
 
+/** Title-screen tempo: the burst, the beat-locked type and the room backdrop pulse to it */
 export const TITLE_BPM = 112;
-const BARS = 30;
-/** Deterministic pattern (no Math.random: server and client render the same bars) */
-const BAR_STYLE = Array.from({ length: BARS }, (_, i) => {
-  const shape = Math.abs(Math.sin(i * 1.7 + 0.4)) * 0.7 + Math.abs(Math.sin(i * 0.31)) * 0.3;
-  return {
-    "--h": `${Math.round(28 + shape * 72)}%`,
-    "--lo": (0.12 + Math.abs(Math.cos(i * 2.3)) * 0.2).toFixed(2),
-    // Half the bars hit on every beat, the rest every other beat
-    "--beats": i % 3 === 0 ? 2 : 1,
-    "--d": `${((i * 7) % 4) * 0.25}`,
-  } as React.CSSProperties;
-});
-
-export const EqBars = memo(function EqBars() {
-  return (
-    <div className="title-eq" aria-hidden style={{ "--beat": `${60 / TITLE_BPM}s` } as React.CSSProperties}>
-      {BAR_STYLE.map((s, i) => (
-        <span key={i} style={s} />
-      ))}
-    </div>
-  );
-});

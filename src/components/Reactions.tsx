@@ -1,6 +1,6 @@
 "use client";
 
-import { memo } from "react";
+import { memo, useCallback } from "react";
 import { REACTIONS, type Reaction } from "@/types/game";
 
 /**
@@ -12,9 +12,22 @@ export const FloatingReactions = memo(function FloatingReactions({
 }: {
   layerRef: React.RefObject<HTMLDivElement | null>;
 }) {
+  // During a story swap the outgoing and incoming cards both hold a layer for a
+  // moment. Only clear the shared ref if it still points at THIS layer, so the
+  // exiting card unmounting doesn't detach the new one.
+  const attach = useCallback(
+    (el: HTMLDivElement | null) => {
+      if (!el) return;
+      layerRef.current = el;
+      return () => {
+        if (layerRef.current === el) layerRef.current = null;
+      };
+    },
+    [layerRef]
+  );
   return (
     <div
-      ref={layerRef}
+      ref={attach}
       aria-hidden
       className="pointer-events-none absolute inset-0 z-30 overflow-hidden [contain:strict]"
     />

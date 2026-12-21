@@ -17,10 +17,16 @@ import SubmissionPhase from "@/components/Submission";
 import Voting from "@/components/Voting";
 import RoundResults from "@/components/RoundResults";
 import GameOver from "@/components/GameOver";
+import VinylCursor from "@/components/game/VinylCursor";
+import RoomBackdrop from "@/components/game/RoomBackdrop";
+import PhaseWipe from "@/components/game/PhaseWipe";
+import MagneticButton from "@/components/game/MagneticButton";
 
 function Centered({ children }: { children: React.ReactNode }) {
   return (
-    <main className="screen-in flex min-h-dvh flex-col items-center justify-center gap-4 px-6 text-center">
+    <main className="screen-in isolate flex min-h-dvh flex-col items-center justify-center gap-4 px-6 text-center">
+      <RoomBackdrop />
+      <VinylCursor />
       {children}
     </main>
   );
@@ -62,8 +68,8 @@ function JoinGate({
   return (
     <Centered>
       <div className="glass flex w-full max-w-sm flex-col gap-4 rounded-3xl p-6">
-        <p className="text-[13px] font-medium tabular-nums text-white/55">Joining room</p>
-        <p className="text-4xl font-semibold tracking-[0.18em] tabular-nums">{code}</p>
+        <span className="stamp mx-auto">Joining room</span>
+        <p className="display display-skew print-shadow text-6xl tracking-[0.12em] tabular-nums">{code}</p>
         <input
           value={name}
           onChange={(e) => setName(e.target.value)}
@@ -71,16 +77,16 @@ function JoinGate({
           maxLength={16}
           placeholder="Your display name"
           autoFocus
-          className="w-full rounded-2xl border border-line bg-surface-2 px-4 py-3.5 text-center text-base outline-none placeholder:text-white/40 focus:border-white/40"
+          className="game-input px-4 py-3.5 text-center"
         />
-        <button
+        <MagneticButton
           onClick={submit}
           disabled={busy}
-          className="btn-primary flex items-center justify-center gap-2 rounded-2xl py-3.5 font-semibold disabled:opacity-60"
+          className="flex items-center justify-center gap-2 rounded-2xl py-3.5 text-xl"
         >
           {busy && <Loader2 size={18} className="animate-spin" />}
           Join game
-        </button>
+        </MagneticButton>
         {error && <p className="text-sm text-red-300">{error}</p>}
       </div>
     </Centered>
@@ -151,7 +157,7 @@ export default function RoomPage() {
         <p className="text-white/60">
           The code <span className="font-mono">{code}</span> doesn&apos;t exist or the room was closed.
         </p>
-        <Link href="/" className="btn-primary rounded-2xl px-6 py-3 font-semibold">
+        <Link href="/" className="btn-primary rounded-2xl px-6 py-3 text-lg">
           Back home
         </Link>
       </Centered>
@@ -194,27 +200,30 @@ export default function RoomPage() {
       : null;
 
   return (
-    <main className="screen-in min-h-dvh">
+    <main className="screen-in isolate min-h-dvh">
       <AmbientBackdrop url={ambient} />
+      <RoomBackdrop />
+      <VinylCursor />
+      <PhaseWipe phase={room.phase} round={room.round} rounds={room.settings.rounds} />
       <header className="glass-bar sticky top-0 z-30 border-b">
-        <div className="mx-auto flex h-14 max-w-5xl items-center justify-between px-4">
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-4 sm:px-6">
           <div className="flex items-center gap-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-full border-2 border-ink bg-edge text-on-edge">
-              <Music2 size={15} aria-hidden />
+            <div className="vinyl-spin flex h-8 w-8 items-center justify-center rounded-full border-2 border-ink bg-[repeating-radial-gradient(circle,#121110_0_1.5px,#24211f_1.5px_3px)]">
+              <span className="flex h-3.5 w-3.5 items-center justify-center rounded-full bg-edge text-on-edge">
+                <Music2 size={8} aria-hidden />
+              </span>
             </div>
             <span className="display display-skew text-xl">Aux Stories</span>
           </div>
           <div className="flex items-center gap-2">
             {room.phase !== "LOBBY" && (
-              <span className="display rounded-full border-2 border-ink px-3 py-1 text-base tracking-[0.12em] tabular-nums">
-                {room.code}
-              </span>
+              <span className="stamp text-sm tracking-[0.14em] tabular-nums">{room.code}</span>
             )}
             <ThemeToggle />
             <button
               onClick={leave}
               aria-label="Leave room"
-              className="flex h-9 w-9 items-center justify-center rounded-full border border-line bg-surface text-white/70 hover:text-white"
+              className="key h-9 w-9 rounded-full p-0"
             >
               <LogOut size={16} />
             </button>
@@ -222,17 +231,17 @@ export default function RoomPage() {
         </div>
       </header>
 
-      <div className="relative mx-auto max-w-5xl px-4 pt-5 pb-12">
+      <div className="relative mx-auto max-w-6xl px-4 pt-6 pb-14 sm:px-6">
       {/* Whole-screen swaps go one after the other: two tall, different screens
           overlapping mid-crossfade reads as broken. The exit is kept very short
           (120ms) so the new screen is never left waiting. */}
       <AnimatePresence mode="wait" initial={false}>
         <motion.div
           key={`${room.phase}-${room.round}-${room.phase === "VOTING" ? "" : room.image_url}`}
-          initial={{ opacity: 0, y: 10 }}
+          initial={{ opacity: 0, y: 28 }}
           animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, transition: { duration: 0.12, ease: "easeOut" } }}
-          transition={{ type: "spring", bounce: 0, duration: 0.4 }}
+          exit={{ opacity: 0, y: -12, transition: { duration: 0.14, ease: "easeIn" } }}
+          transition={{ type: "spring", bounce: 0.15, duration: 0.55, delay: 0.12 }}
           className="w-full"
         >
           {room.phase === "LOBBY" && (
@@ -271,6 +280,7 @@ export default function RoomPage() {
               me={me}
               players={players}
               submissions={submissions}
+              ratings={ratings}
               boards={boards}
               isHost={isHost}
             />

@@ -10,6 +10,7 @@ import { computeResults, type Standing } from "@/lib/stats";
 import { initials } from "@/lib/utils";
 import StoryPlayer from "./StoryPlayer";
 import RoundWinners from "./RoundWinners";
+import MagneticButton from "./game/MagneticButton";
 
 interface Props {
   room: Room;
@@ -156,9 +157,15 @@ export default function GameOver({ room, me, players, submissions, ratings, isHo
       </div>
 
       {/* Full standings */}
-      <ul className="glass w-full max-w-md rounded-2xl p-3">
-        {standings.map((s) => (
-          <li key={s.player.id} className="flex items-center gap-3 px-2 py-1.5 text-sm">
+      <ul className="glass w-full max-w-md rounded-2xl p-3" aria-label="Final standings">
+        {standings.map((s, i) => (
+          <motion.li
+            key={s.player.id}
+            initial={{ opacity: 0, x: -24 }}
+            animate={{ opacity: 1, x: 0 }}
+            transition={{ type: "spring", bounce: 0.3, duration: 0.5, delay: 1.1 + i * 0.06 }}
+            className="flex items-center gap-3 px-2 py-1.5 text-sm"
+          >
             <span className="w-8 text-white/40">{ordinal(s.place)}</span>
             <Avatar p={s.player} size={24} />
             <span className="flex-1 truncate">
@@ -169,7 +176,7 @@ export default function GameOver({ room, me, players, submissions, ratings, isHo
               <Heart size={12} className="text-pink-400" fill="currentColor" />
               {s.hearts}
             </span>
-          </li>
+          </motion.li>
         ))}
       </ul>
 
@@ -216,9 +223,9 @@ export default function GameOver({ room, me, players, submissions, ratings, isHo
       {current && (
         <section
           ref={playerRef}
-          className="grid w-full scroll-mt-20 gap-6 md:grid-cols-[minmax(0,360px)_1fr]"
+          className="grid w-full scroll-mt-20 gap-x-8 gap-y-6 md:grid-cols-[minmax(0,1fr)_minmax(0,420px)]"
         >
-          <div className="flex flex-col items-center">
+          <div className="stage flex flex-col items-center">
             <StoryPlayer
               imageUrl={current.sub.image_url}
               track={{
@@ -245,8 +252,11 @@ export default function GameOver({ room, me, players, submissions, ratings, isHo
                 <li key={s.sub.id}>
                   <button
                     onClick={() => setSel(i)}
-                    className={`flex w-full flex-col gap-2 rounded-2xl p-3 text-left transition ${
-                      sel === i ? "bg-white/15 ring-1 ring-pink-400/60" : "bg-white/5 hover:bg-white/10"
+                    aria-pressed={sel === i}
+                    className={`card-hover flex w-full flex-col gap-2 rounded-2xl border-2 p-3 text-left ${
+                      sel === i
+                        ? "border-ink bg-edge/15 shadow-[4px_4px_0_var(--shadow-ink)]"
+                        : "border-line bg-surface hover:border-ink"
                     }`}
                   >
                     <div className="flex items-center gap-3">
@@ -299,14 +309,14 @@ export default function GameOver({ room, me, players, submissions, ratings, isHo
 
       <div className="flex w-full max-w-sm flex-col gap-3">
         {isHost ? (
-          <button
+          <MagneticButton
             onClick={again}
             disabled={busy}
-            className="btn-primary flex items-center justify-center gap-2 rounded-2xl py-4 text-base font-semibold disabled:opacity-60"
+            className="flex items-center justify-center gap-2 rounded-2xl py-4 text-xl"
           >
-            {busy ? <Loader2 size={18} className="animate-spin" /> : <RotateCcw size={18} />}
+            {busy ? <Loader2 size={20} className="animate-spin" aria-hidden /> : <RotateCcw size={20} aria-hidden />}
             Play again
-          </button>
+          </MagneticButton>
         ) : (
           <p className="text-center text-sm text-white/50">
             Waiting for the host to start another game…

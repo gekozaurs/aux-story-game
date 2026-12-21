@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useId, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { QRCodeSVG } from "qrcode.react";
 import { toast } from "sonner";
@@ -29,6 +29,9 @@ import { activeBoards } from "@/lib/pinterest";
 import { initials } from "@/lib/utils";
 import type { Optimistic } from "@/hooks/useRoom";
 import CustomImagesPanel from "./CustomImagesPanel";
+import SavedBoards, { SaveBoardButton } from "./SavedBoards";
+import MagneticButton from "./game/MagneticButton";
+import StickerFlood from "./game/StickerFlood";
 
 /* ------------------------------------------------------------------ */
 /*  Small building blocks                                              */
@@ -45,6 +48,8 @@ function Segmented<T extends string | number>({
   onChange: (v: T) => void;
   disabled?: boolean;
 }) {
+  // One sliding pill per group (unique layoutId), spring with a little give
+  const id = useId();
   return (
     <div className="flex flex-wrap gap-1.5" role="radiogroup">
       {options.map((o) => {
@@ -56,11 +61,18 @@ function Segmented<T extends string | number>({
             aria-checked={active}
             disabled={disabled}
             onClick={() => !active && onChange(o.value)}
-            className={`rounded-full px-3.5 py-1.5 text-sm font-medium ${
-              active ? "bg-white text-black" : "bg-white/[0.06] text-white/75 hover:bg-white/[0.1]"
+            className={`relative rounded-full border-2 px-3.5 py-1.5 text-sm font-bold ${
+              active ? "border-transparent text-on-edge" : "border-line text-white/75 hover:border-ink hover:text-white"
             } ${disabled ? "cursor-default" : ""} ${disabled && !active ? "opacity-50" : ""}`}
           >
-            {o.label}
+            {active && (
+              <motion.span
+                layoutId={`${id}-pill`}
+                className="absolute -inset-[2px] rounded-full border-2 border-ink bg-edge shadow-[0_2px_0_var(--shadow-ink)]"
+                transition={{ type: "spring", bounce: 0.3, duration: 0.4 }}
+              />
+            )}
+            <span className="relative">{o.label}</span>
           </button>
         );
       })}
@@ -71,9 +83,7 @@ function Segmented<T extends string | number>({
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-2">
-      <span className="text-[13px] font-medium text-white/55">
-        {label}
-      </span>
+      <span className="kicker text-white/55">{label}</span>
       {children}
     </div>
   );
@@ -82,20 +92,30 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 function Card({
   title,
   subtitle,
+  index,
   children,
 }: {
   title: string;
   subtitle?: string;
+  index: number;
   children: React.ReactNode;
 }) {
   return (
-    <section className="glass flex flex-col gap-5 rounded-3xl p-5">
-      <header>
-        <h2 className="display text-lg tracking-wide">{title}</h2>
-        {subtitle && <p className="mt-0.5 text-xs text-white/50">{subtitle}</p>}
+    <motion.section
+      initial={{ opacity: 0, y: 28, rotate: index % 2 ? 1.2 : -1.2 }}
+      animate={{ opacity: 1, y: 0, rotate: 0 }}
+      transition={{ type: "spring", bounce: 0.25, duration: 0.6, delay: 0.25 + index * 0.08 }}
+      className="glass relative flex flex-col gap-5 rounded-3xl p-5 sm:p-6"
+    >
+      <header className="flex items-start justify-between gap-3">
+        <div>
+          <h2 className="display display-skew text-3xl">{title}</h2>
+          {subtitle && <p className="mt-1 text-xs text-white/55">{subtitle}</p>}
+        </div>
+        <span className="halftone h-10 w-16 shrink-0 rounded-md text-edge opacity-60" aria-hidden />
       </header>
       {children}
-    </section>
+    </motion.section>
   );
 }
 
@@ -108,10 +128,10 @@ const VIBES: { label: string; value: Vibe }[] = [
 ];
 
 /* ------------------------------------------------------------------ */
-/*  Profile header (Instagram profile style)                           */
+/*  Room ticket: the room code as a printed badge                      */
 /* ------------------------------------------------------------------ */
 
-const ProfileHeader = memo(function ProfileHeader({
+const RoomTicket = memo(function RoomTicket({
   code,
   playerCount,
   rounds,
@@ -140,60 +160,85 @@ const ProfileHeader = memo(function ProfileHeader({
   );
 
   return (
-    <section className="flex flex-col gap-4">
-      <div className="flex items-center gap-5 sm:gap-8">
-        <button onClick={onQr} aria-label="Show QR code" className="story-ring shrink-0">
-          <span className="flex h-20 w-20 items-center justify-center rounded-full border-[3px] border-[var(--bg)] bg-surface sm:h-24 sm:w-24">
-            <QrCode size={30} className="text-white/80" />
-          </span>
-        </button>
-        <div className="flex min-w-0 flex-1 flex-col gap-3">
-          <button
-            onClick={() => void copy("code")}
-            className="flex w-fit items-center gap-2 text-left"
-            aria-label="Copy room code"
-          >
-            <span className="display display-skew print-shadow text-4xl tracking-[0.08em] tabular-nums sm:text-5xl">{code}</span>
-            <Copy size={15} className="text-white/45" />
-          </button>
-          <dl className="flex gap-6 text-sm">
-            {[
-              [playerCount, playerCount === 1 ? "player" : "players"],
-              [rounds, "rounds"],
-              [`${snippet}s`, "snippets"],
-            ].map(([n, l]) => (
-              <div key={String(l)} className="flex flex-col leading-tight sm:flex-row sm:gap-1">
-                <dt className="order-2 text-white/55">{l}</dt>
-                <dd className="order-1 font-semibold tabular-nums">{n}</dd>
-              </div>
+    <motion.section
+      initial={{ opacity: 0, y: -18, rotate: -2 }}
+      animate={{ opacity: 1, y: 0, rotate: 0 }}
+      transition={{ type: "spring", bounce: 0.3, duration: 0.6 }}
+      className="glass relative overflow-hidden rounded-3xl p-5 sm:p-7"
+    >
+      <span className="halftone pointer-events-none absolute inset-y-0 right-0 w-1/2 text-edge opacity-25 [mask-image:linear-gradient(to_left,#000,transparent)]" aria-hidden />
+      {/* Spinning record peeking out of the ticket (decor, never clickable) */}
+      <span
+        aria-hidden
+        className="vinyl-spin pointer-events-none absolute -right-14 -bottom-14 hidden h-44 w-44 rounded-full border-2 border-ink bg-[repeating-radial-gradient(circle,#121110_0_2px,#1d1b19_2px_4px)] sm:block"
+      >
+        <span className="absolute inset-[33%] rounded-full border-2 border-black bg-edge" />
+      </span>
+
+      <div className="relative flex flex-col gap-5">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="stamp">Room code</span>
+          <span className="kicker game-blink text-white/55">● Live · waiting for players</span>
+        </div>
+
+        <button
+          onClick={() => void copy("code")}
+          className="group flex w-fit items-center gap-2 text-left"
+          aria-label={`Copy room code ${code}`}
+          data-nopress
+        >
+          <span className="flex gap-1.5 sm:gap-2">
+            {code.split("").map((ch, i) => (
+              <motion.span
+                key={i}
+                initial={{ opacity: 0, y: 26, rotate: -14, scale: 0.6 }}
+                animate={{ opacity: 1, y: 0, rotate: i % 2 ? 2 : -2, scale: 1 }}
+                transition={{ type: "spring", bounce: 0.5, duration: 0.6, delay: 0.15 + i * 0.06 }}
+                className="flex h-16 w-12 items-center justify-center rounded-xl border-2 border-ink bg-edge font-display text-5xl leading-none text-on-edge shadow-[0_4px_0_var(--shadow-ink)] transition-transform duration-200 group-hover:-translate-y-1 group-active:translate-y-0.5 sm:h-20 sm:w-16 sm:text-6xl"
+              >
+                {ch}
+              </motion.span>
             ))}
-          </dl>
+          </span>
+          <Copy size={18} className="text-white/45 transition-colors group-hover:text-white" aria-hidden />
+        </button>
+
+        <dl className="flex flex-wrap gap-2">
+          {[
+            [playerCount, playerCount === 1 ? "player" : "players"],
+            [rounds, "rounds"],
+            [`${snippet}s`, "snippets"],
+          ].map(([n, l]) => (
+            <div key={String(l)} className="chip flex items-baseline gap-1.5 rounded-full px-3 py-1">
+              <dd className="font-display text-lg tabular-nums">{n}</dd>
+              <dt className="text-xs font-semibold text-white/60">{l}</dt>
+            </div>
+          ))}
+        </dl>
+
+        <div className="grid grid-cols-3 gap-2 sm:max-w-md">
+          {[
+            { label: "Copy code", icon: Copy, on: () => void copy("code") },
+            { label: "Invite link", icon: Link2, on: () => void copy("link") },
+            { label: "QR code", icon: QrCode, on: onQr },
+          ].map((b) => (
+            <button key={b.label} onClick={b.on} className="key py-2.5 text-sm">
+              <b.icon size={14} aria-hidden /> {b.label}
+            </button>
+          ))}
         </div>
       </div>
-      <div className="grid grid-cols-3 gap-2">
-        {[
-          { label: "Copy code", icon: Copy, on: () => void copy("code") },
-          { label: "Invite link", icon: Link2, on: () => void copy("link") },
-          { label: "QR code", icon: QrCode, on: onQr },
-        ].map((b) => (
-          <button
-            key={b.label}
-            onClick={b.on}
-            className="flex items-center justify-center gap-1.5 rounded-xl border border-line py-2 text-sm font-medium hover:bg-white/[0.06]"
-          >
-            <b.icon size={14} /> {b.label}
-          </button>
-        ))}
-      </div>
-    </section>
+    </motion.section>
   );
 });
 
 /* ------------------------------------------------------------------ */
-/*  Players as story bubbles                                           */
+/*  Player deck: one record sleeve per player, empty sleeves wait      */
 /* ------------------------------------------------------------------ */
 
-const PlayerStrip = memo(function PlayerStrip({
+const MAX_SEATS = 8;
+
+const PlayerDeck = memo(function PlayerDeck({
   players,
   hostId,
   meId,
@@ -204,47 +249,73 @@ const PlayerStrip = memo(function PlayerStrip({
   meId: string;
   onKick?: (p: Player) => void;
 }) {
+  const empty = Math.max(0, MAX_SEATS - players.length);
   return (
-    <section aria-label="Players" className="no-scrollbar -mx-4 overflow-x-auto px-4">
-      <ul className="flex gap-4 pb-1">
-        <AnimatePresence initial={false}>
-          {players.map((p) => (
+    <section aria-label="Players">
+      <div className="mb-3 flex items-baseline justify-between">
+        <h2 className="display display-skew text-3xl">The crew</h2>
+        <span className="kicker tabular-nums text-white/55">
+          {players.filter((p) => p.active).length} / {MAX_SEATS} seats
+        </span>
+      </div>
+      <ul className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <AnimatePresence initial={false} mode="popLayout">
+          {players.map((p, i) => (
             <motion.li
               key={p.id}
               layout
-              initial={{ opacity: 0, scale: 0.8 }}
-              animate={{ opacity: p.active ? 1 : 0.45, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.8 }}
-              className="relative flex w-[68px] shrink-0 flex-col items-center gap-1.5"
+              initial={{ opacity: 0, scale: 0.3, rotate: -18, y: 30 }}
+              animate={{ opacity: p.active ? 1 : 0.5, scale: 1, rotate: (i % 3) - 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.5, rotate: 14 }}
+              whileHover={{ y: -5, rotate: 0, scale: 1.03 }}
+              transition={{ type: "spring", bounce: 0.45, duration: 0.6 }}
+              className="glass relative flex flex-col items-center gap-2 rounded-2xl px-2 pt-4 pb-3"
             >
-              <div className={p.active ? "story-ring" : "story-ring-off"}>
+              {/* Player as a record: grooves + their color as the label */}
+              <div className="relative h-16 w-16 rounded-full border-2 border-ink bg-[repeating-radial-gradient(circle,#121110_0_2px,#24211f_2px_4px)] shadow-[3px_3px_0_var(--shadow-ink)]">
                 <div
-                  className="on-color flex h-14 w-14 items-center justify-center rounded-full border-[3px] border-[var(--bg)] text-base font-bold text-white"
+                  className={`on-color absolute inset-[18%] flex items-center justify-center rounded-full border-2 border-black text-sm font-black text-white ${
+                    p.active ? "" : "grayscale"
+                  }`}
                   style={{ background: p.color }}
                 >
                   {initials(p.name)}
                 </div>
               </div>
-              {p.id === hostId && (
-                <span className="absolute left-0 top-0 flex h-5 w-5 items-center justify-center rounded-full border border-line bg-surface">
-                  <Crown size={11} className="text-yellow-300" />
-                </span>
-              )}
+              <span className="w-full truncate text-center text-sm font-bold">{p.name}</span>
+              <div className="flex min-h-5 flex-wrap justify-center gap-1">
+                {p.id === hostId && (
+                  <span className="stamp stamp-glow text-[10px]">
+                    <Crown size={10} aria-hidden /> Host
+                  </span>
+                )}
+                {p.id === meId && <span className="stamp stamp-ink text-[10px]">You</span>}
+                {!p.active && <span className="stamp stamp-ink text-[10px] opacity-70">Away</span>}
+              </div>
               {onKick && p.id !== meId && (
                 <button
                   onClick={() => onKick(p)}
                   aria-label={`Remove ${p.name}`}
-                  className="absolute right-0 top-0 flex h-5 w-5 items-center justify-center rounded-full border border-line bg-surface text-white/60 hover:text-red-300"
+                  className="absolute right-1.5 top-1.5 flex h-7 w-7 items-center justify-center rounded-full border-2 border-transparent text-white/45 hover:border-ink hover:bg-surface hover:text-red-300"
                 >
-                  <X size={11} />
+                  <X size={13} aria-hidden />
                 </button>
               )}
-              <span className="w-full truncate text-center text-xs">
-                {p.id === meId ? "You" : p.name}
-              </span>
-              {!p.active && (
-                <span className="-mt-1 text-[10px] uppercase tracking-wide text-white/50">away</span>
-              )}
+            </motion.li>
+          ))}
+          {Array.from({ length: empty }, (_, i) => (
+            <motion.li
+              key={`empty-${i}`}
+              layout
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0, scale: 0.8 }}
+              className={`sleeve-empty flex min-h-[148px] flex-col items-center justify-center gap-2 text-white/40 ${
+                i > 1 ? "hidden sm:flex" : ""
+              }`}
+            >
+              <span className="h-12 w-12 rounded-full border-2 border-dashed border-current" aria-hidden />
+              <span className={`kicker ${i === 0 ? "game-blink" : ""}`}>{i === 0 ? "Insert player" : "Open seat"}</span>
             </motion.li>
           ))}
         </AnimatePresence>
@@ -268,7 +339,7 @@ const SettingsCard = memo(function SettingsCard({
 }) {
   const s = settings;
   return (
-    <Card title="Game settings" subtitle={isHost ? undefined : "Only the host can change these"}>
+    <Card index={0} title="Game settings" subtitle={isHost ? undefined : "Only the host can change these"}>
       <Row label="Rounds">
         <Segmented
           value={s.rounds}
@@ -337,6 +408,7 @@ const SettingsCard = memo(function SettingsCard({
 const BoardsPanel = memo(function BoardsPanel({
   code,
   meId,
+  meName,
   players,
   boards,
   isHost,
@@ -344,6 +416,8 @@ const BoardsPanel = memo(function BoardsPanel({
 }: {
   code: string;
   meId: string;
+  /** My display name: saved boards are kept per name on this device */
+  meName: string;
   players: Player[];
   boards: RoomBoard[];
   isHost: boolean;
@@ -366,15 +440,34 @@ const BoardsPanel = memo(function BoardsPanel({
     setAdding(false);
   };
 
+  // Saved boards (this device): one tap puts one back in the room
+  const roomUrls = useMemo(() => boards.map((b) => b.url), [boards]);
+  const roomBoards = useMemo(() => boards.map((b) => ({ url: b.url, label: b.label })), [boards]);
+  const loadSaved = useCallback(
+    async (boardUrl: string) => {
+      const ok = await optimistic("boards", (list) => list, () => addBoard(code, meId, boardUrl));
+      if (ok) toast.success("Saved board loaded into the room", { id: "board" });
+      return ok;
+    },
+    [optimistic, code, meId]
+  );
+
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2">
         <span className="text-[13px] font-medium text-white/55">
-          Pinterest boards
+          Pinterest boards{" "}
+          <span className="text-xs tabular-nums text-white/50">
+            {boards.length}/{MAX_BOARDS}
+          </span>
         </span>
-        <span className="text-xs tabular-nums text-white/50">
-          {boards.length}/{MAX_BOARDS}
-        </span>
+        <SavedBoards
+          user={meName}
+          roomUrls={roomUrls}
+          roomBoards={roomBoards}
+          full={full}
+          onLoad={loadSaved}
+        />
       </div>
 
       <div className="flex gap-2">
@@ -389,7 +482,7 @@ const BoardsPanel = memo(function BoardsPanel({
         <button
           onClick={() => void add()}
           disabled={adding || full || !url.trim()}
-          className="flex items-center gap-1 rounded-xl bg-white/[0.08] px-3 text-sm font-semibold hover:bg-white/[0.13] disabled:opacity-40"
+          className="key px-3 text-sm disabled:opacity-40"
         >
           {adding ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />} Add
         </button>
@@ -439,6 +532,7 @@ const BoardsPanel = memo(function BoardsPanel({
                     {live.has(b.id) && <span className="text-pink-300"> · in use</span>}
                   </p>
                 </div>
+                <SaveBoardButton user={meName} url={b.url} label={b.label} />
                 {(b.added_by === meId || isHost) && (
                   <button
                     onClick={() =>
@@ -540,7 +634,7 @@ const PhotosCard = memo(function PhotosCard({
   ] as const;
 
   return (
-    <Card title="Photos" subtitle="Anyone can pick sources. Ticked sources are pooled together.">
+    <Card index={1} title="Photos" subtitle="Anyone can pick sources. Ticked sources are pooled together.">
       <div className="grid gap-1.5">
         {sources.map((o) => (
           <label
@@ -580,6 +674,7 @@ const PhotosCard = memo(function PhotosCard({
       <BoardsPanel
         code={room.code}
         meId={me.id}
+        meName={me.name}
         players={players}
         boards={boards}
         isHost={isHost}
@@ -647,8 +742,10 @@ export default function Lobby({ room, me, players, boards, images, isHost, optim
   };
 
   return (
-    <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 pb-28 md:pb-4">
-      <ProfileHeader
+    <div className="mx-auto flex w-full max-w-4xl flex-col gap-7 pb-32 md:pb-4">
+      <StickerFlood />
+
+      <RoomTicket
         code={room.code}
         playerCount={activeCount}
         rounds={room.settings.rounds}
@@ -656,16 +753,14 @@ export default function Lobby({ room, me, players, boards, images, isHost, optim
         onQr={openQr}
       />
 
-      <PlayerStrip
+      <PlayerDeck
         players={players}
         hostId={room.host_id}
         meId={me.id}
         onKick={isHost ? onKick : undefined}
       />
 
-      <div className="h-px bg-[var(--line)]" />
-
-      <div className="grid items-start gap-4 md:grid-cols-2">
+      <div className="grid items-start gap-5 md:grid-cols-2">
         <SettingsCard settings={room.settings} isHost={isHost} onPatch={onPatch} />
         <PhotosCard
           room={room}
@@ -678,28 +773,36 @@ export default function Lobby({ room, me, players, boards, images, isHost, optim
         />
       </div>
 
-      {/* Start: a sticky glass bar on phones, inline on desktop */}
-      <div className="glass-bar fixed inset-x-0 bottom-0 z-40 border-t px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] md:static md:border-0 md:bg-transparent md:p-0 md:backdrop-blur-none">
+      {/* Start: a sticky bar on phones, inline on desktop */}
+      <div className="glass-bar fixed inset-x-0 bottom-0 z-40 border-t px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] md:static md:border-0 md:bg-transparent md:p-0">
         <div className="mx-auto max-w-4xl">
           {isHost ? (
             <>
-              <button
+              <MagneticButton
                 onClick={start}
                 disabled={starting}
-                className="btn-primary flex w-full items-center justify-center gap-2 rounded-2xl py-3.5 text-base font-semibold disabled:opacity-60 md:py-4 md:text-lg"
+                pull={14}
+                className="flex w-full items-center justify-center gap-3 rounded-2xl py-3.5 text-2xl md:py-5 md:text-3xl"
               >
-                {starting ? <Loader2 className="animate-spin" /> : <Play fill="currentColor" size={16} aria-hidden />}
+                {starting ? (
+                  <Loader2 className="animate-spin" aria-hidden />
+                ) : (
+                  <Play fill="currentColor" size={20} aria-hidden />
+                )}
                 Start game
-              </button>
+              </MagneticButton>
               {activeCount < 2 && (
-                <p className="mt-1.5 text-center text-xs text-white/50">
+                <p className="mt-2 text-center text-xs text-white/55">
                   You need 2+ players to rate stories. You can still start alone to test.
                 </p>
               )}
             </>
           ) : (
-            <div className="rounded-2xl border border-line py-3.5 text-center text-sm text-white/65">
-              Waiting for the host to start the game…
+            <div className="flex items-center justify-center gap-3 rounded-2xl border-2 border-dashed border-ink/50 py-4 text-center">
+              <span className="vinyl-spin h-6 w-6 rounded-full border-2 border-ink bg-[repeating-radial-gradient(circle,#121110_0_1.5px,#24211f_1.5px_3px)]" aria-hidden>
+                <span className="m-[7px] block h-2 w-2 rounded-full bg-edge" />
+              </span>
+              <span className="kicker game-blink text-white/70">Waiting for the host to drop the needle…</span>
             </div>
           )}
         </div>
@@ -767,7 +870,7 @@ const QrSheet = memo(function QrSheet({
             <p className="mt-1 text-center text-sm text-white/55">Scan to join from a phone</p>
             <button
               onClick={onClose}
-              className="mt-5 w-full rounded-xl bg-white/[0.08] py-3 text-sm font-semibold hover:bg-white/[0.13]"
+              className="key mt-5 w-full py-3 text-sm"
             >
               Done
             </button>

@@ -1,16 +1,18 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { motion } from "framer-motion";
-import { Heart, Loader2, Lock, SkipForward } from "lucide-react";
+import { memo, useEffect, useMemo, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
+import { Check, Heart, Loader2, Lock, SkipForward } from "lucide-react";
 import { lookOf, type Player, type Rating, type Room, type Submission } from "@/types/game";
 import { advanceStory, rateStory } from "@/lib/actions";
 import { useReactions } from "@/hooks/useReactions";
 import { toast } from "sonner";
-import StoryPlayer from "./StoryPlayer";
-import PlayerList from "./PlayerList";
+import StoryPlayer, { type PlayerTrack } from "./StoryPlayer";
 import HeartRating from "./HeartRating";
 import { FloatingReactions, ReactionBar } from "./Reactions";
+import MagneticButton from "./game/MagneticButton";
+import ReadyDeck from "./game/ReadyDeck";
+import RoundWinnerReveal from "./game/RoundWinnerReveal";
 
 interface Props {
   room: Room;
@@ -22,25 +24,28 @@ interface Props {
 }
 
 /**
- * Stories play one at a time, in the same order for everyone
- * (room.story_order / room.current_story_index). Everyone except the author
- * rates 1-10 hearts; once all active raters are in, the host moves on.
- * Scores stay hidden until GAME_OVER.
+ * Synchronized Focus Rating.
+ *
+ * Everyone watches and rates the SAME story at the SAME time. The order is not
+ * decided here: when submissions close, the host writes `room.story_order`
+ * (a deterministic shuffle seeded by room code + round) and
+ * `room.current_story_index` to the room row. Every client just renders
+ * `story_order[current_story_index]`; only the host moves the index on
+ * (`advanceStory`, or automatically once everyone eligible has rated).
+ *
+ * One story is on stage at a time, enlarged, and its track auto-plays as soon
+ * as it becomes current (with a themed one-tap fallback if the browser blocks
+ * autoplay). Scores stay hidden until the reveal.
  */
 export default function Voting({ room, me, players, submissions, ratings, isHost }: Props) {
-  const stories = useMemo(
-    () =>
-      room.story_order
-        .map((id) => submissions.find((s) => s.id === id))
-        .filter((s): s is Submission => Boolean(s)),
-    [room.story_order, submissions]
-  );
-  const idx = Math.min(room.current_story_index, Math.max(0, room.story_order.length - 1));
-  const current = submissions.find((s) => s.id === room.story_order[idx]);
+  const order = room.story_order;
+  const total = order.length;
+  const idx = Math.min(room.current_story_index, Math.max(0, total - 1));
+  const current = submissions.find((s) => s.id === order[idx]);
   const { layerRef, send } = useReactions(room.code, true);
 
   // Warm the browser cache with the next story's photo so the switch is instant
-  const nextImage = submissions.find((s) => s.id === room.story_order[idx + 1])?.image_url;
+  const nextImage = submissions.find((s) => s.id === order[idx + 1])?.image_url;
   useEffect(() => {
     if (!nextImage) return;
     const img = new Image();
@@ -48,16 +53,10 @@ export default function Voting({ room, me, players, submissions, ratings, isHost
     img.src = nextImage;
   }, [nextImage]);
 
-  // Stable props so the memoized player doesn't re-render on unrelated updates
-  const track = useMemo(
+  const track = useMemo<PlayerTrack | null>(
     () =>
       current
-        ? {
-            videoId: current.video_id,
-            title: current.title,
-            artist: current.artist,
-            thumbnail: current.thumbnail,
-          }
+        ? { videoId: current.video_id, title: current.title, artist: current.artist, thumbnail: current.thumbnail }
         : null,
     [current]
   );
@@ -66,13 +65,17 @@ export default function Voting({ room, me, players, submissions, ratings, isHost
 
   const isMine = current?.player_id === me.id;
   const author = players.find((p) => p.id === current?.player_id);
-  const storyRatings = ratings.filter((r) => r.submission_id === current?.id);
+  const storyRatings = useMemo(
+    () => ratings.filter((r) => r.submission_id === current?.id),
+    [ratings, current?.id]
+  );
   const myRating = storyRatings.find((r) => r.rater_id === me.id);
-  const raterIds = new Set(storyRatings.map((r) => r.rater_id));
-  const eligible = players.filter((p) => p.active && p.id !== current?.player_id);
-  const ratedCount = eligible.filter((p) => raterIds.has(p.id)).length;
+  const raterIds = useMemo(() => new Set(storyRatings.map((r) => r.rater_id)), [storyRatings]);
+  const eligible = useMemo(
+    () => players.filter((p) => p.active && p.id !== current?.player_id),
+    [players, current?.player_id]
+  );
 
-  // Pending pick is per story: switching stories resets it
   const [pick, setPick] = useState<{ story: string; hearts: number } | null>(null);
   const pending = pick && pick.story === current?.id ? pick.hearts : null;
   const [busy, setBusy] = useState(false);
@@ -94,6 +97,7 @@ export default function Voting({ room, me, players, submissions, ratings, isHost
     return <p className="py-20 text-center text-white/60">Loading stories…</p>;
   }
 
+  const cur = current.id;
   const label = isMine
     ? "Your Story"
     : room.settings.anonymous
@@ -101,108 +105,172 @@ export default function Voting({ room, me, players, submissions, ratings, isHost
     : `${author?.name ?? "Player"}'s Story`;
 
   return (
-    <div className="grid gap-6 md:grid-cols-[minmax(0,420px)_1fr]">
-      <div className="flex flex-col items-center gap-3">
+    <div className="grid items-start gap-x-8 gap-y-5 md:grid-cols-[minmax(0,1fr)_minmax(0,400px)]">
+      {/* HUD header */}
+      <header className="flex flex-wrap items-end justify-between gap-3 md:col-span-2">
+        <div className="min-w-0">
+          <p className="kicker tabular-nums text-white/55">
+            Round {room.round} of {room.settings.rounds} · Focus rating
+          </p>
+          <h2
+            className="display display-skew print-shadow text-4xl tabular-nums sm:text-5xl"
+            aria-live="polite"
+          >
+            Story{" "}
+            <span className="relative inline-grid overflow-hidden align-bottom">
+              <AnimatePresence mode="popLayout" initial={false}>
+                <motion.span
+                  key={idx}
+                  initial={{ y: "100%", opacity: 0 }}
+                  animate={{ y: 0, opacity: 1 }}
+                  exit={{ y: "-100%", opacity: 0 }}
+                  transition={{ type: "spring", bounce: 0.3, duration: 0.45 }}
+                  className="inline-block"
+                >
+                  {idx + 1}
+                </motion.span>
+              </AnimatePresence>
+            </span>
+            <span className="text-white/40"> of {total}</span>
+          </h2>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <RoundWinnerReveal
+            room={room}
+            me={me}
+            players={players}
+            submissions={submissions}
+            ratings={ratings}
+            isHost={isHost}
+          />
+          {isHost && (
+            <button onClick={() => void advanceStory(room)} className="key px-3 py-1.5 text-sm">
+              <SkipForward size={14} aria-hidden /> Next story
+            </button>
+          )}
+        </div>
+      </header>
+
+      {/* Stage: the one story everyone is watching right now */}
+      <section className="stage relative flex flex-col items-center gap-3 md:row-span-3">
         <StoryPlayer
+          autoPlay
+          transitionKey={cur}
           imageUrl={current.image_url ?? room.image_url}
           track={track}
           startSec={current.start_sec}
           snippetSec={room.settings.snippetSeconds}
           label={label}
-          sublabel={`Story ${idx + 1} of ${stories.length}`}
-          segments={room.story_order.length}
+          sublabel={`Story ${idx + 1} of ${total}`}
+          segments={total}
           activeIndex={idx}
           look={look}
           overlay={overlay}
         />
-        <div className="w-full max-w-[380px]">
+        <div className="flex w-full max-w-[420px] flex-col items-center">
           <ReactionBar onReact={send} />
         </div>
-      </div>
+      </section>
 
-      <div className="flex flex-col gap-4">
-        <div>
-          <p className="kicker tabular-nums text-white/55">
-            Round {room.round} of {room.settings.rounds}
-          </p>
-          <h2 className="display display-skew text-3xl">
-            Story {idx + 1} of {stories.length}
-          </h2>
-          <p className="text-sm text-white/50">
-            The snippet loops. Tap ↻ on the story to replay it from the start.
-          </p>
-        </div>
+      {/* Synced progress: done / now / up next */}
+      <StepRow total={total} index={idx} />
 
-        <motion.div
-          key={current.id}
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="glass flex flex-col items-center gap-4 rounded-3xl p-5 text-center"
-        >
-          {isMine ? (
-            <>
-              <Heart className="text-pink-400" />
-              <p className="text-lg font-bold">Your Story</p>
-              <p className="text-sm text-white/60">Waiting for friends to rate…</p>
-            </>
-          ) : myRating ? (
-            <>
-              <span className="flex items-center gap-2 text-emerald-300">
-                <Lock size={16} /> <span className="font-semibold">Rating locked in</span>
-              </span>
-              <p className="flex items-center gap-1.5 text-sm text-white/70">
-                You gave <Heart size={14} className="text-pink-400" fill="currentColor" />
-                <span className="font-bold tabular-nums text-white">{myRating.hearts}</span>
-                . Keep vibing while the others rate.
-              </p>
-            </>
-          ) : (
-            <>
-              <p className="text-sm font-semibold text-white/80">How hard does this story go?</p>
-              <HeartRating
-                value={pending}
-                onChange={(h) => setPick({ story: current.id, hearts: h })}
-                disabled={busy}
-              />
-              <button
-                onClick={lockIn}
-                disabled={!pending || busy}
-                className="btn-primary flex w-full items-center justify-center gap-2 rounded-2xl py-3.5 text-base font-semibold disabled:opacity-40"
-              >
-                {busy ? <Loader2 size={18} className="animate-spin" /> : <Lock size={18} />}
-                Lock rating
-              </button>
-            </>
-          )}
-          <p className="text-xs text-white/40">Scores stay secret until the final reveal 🤫</p>
-        </motion.div>
-
-
-        <div>
-          <div className="mb-2 flex items-center justify-between text-sm">
-            <span className="font-semibold text-white/70">
-              {ratedCount} / {eligible.length} rated
+      {/* Rating card */}
+      <motion.section
+        key={cur}
+        initial={{ opacity: 0, y: 16, rotate: -1 }}
+        animate={{ opacity: 1, y: 0, rotate: 0 }}
+        transition={{ type: "spring", bounce: 0.3, duration: 0.5 }}
+        className="glass relative flex flex-col items-center gap-4 overflow-hidden rounded-3xl p-5 text-center"
+      >
+        {isMine ? (
+          <>
+            <Heart className="text-pink-400" aria-hidden />
+            <p className="display text-2xl">Your story</p>
+            <p className="text-sm text-white/60">Sit back while your friends rate it…</p>
+          </>
+        ) : myRating ? (
+          <>
+            <span className="stamp-slam stamp stamp-glow text-base">
+              <Lock size={14} aria-hidden /> Locked in
             </span>
-            {isHost && (
-              <button
-                onClick={() => void advanceStory(room)}
-                className="flex items-center gap-1 text-xs text-white/50 hover:text-white"
-              >
-                <SkipForward size={12} /> Next story now
-              </button>
-            )}
-          </div>
-          {/* In anonymous mode the list would give the author away (they never rate) */}
-          {!room.settings.anonymous && (
-            <PlayerList
-              players={eligible}
-              hostId={room.host_id}
-              meId={me.id}
-              doneIds={raterIds}
+            <p className="flex items-center gap-1.5 text-sm text-white/70">
+              You gave <Heart size={14} className="text-pink-400" fill="currentColor" aria-hidden />
+              <span className="font-bold tabular-nums text-white">{myRating.hearts}</span>. Keep vibing.
+            </p>
+          </>
+        ) : (
+          <>
+            <p className="display text-2xl">How hard does it go?</p>
+            <HeartRating
+              value={pending}
+              onChange={(h) => setPick({ story: cur, hearts: h })}
+              disabled={busy}
             />
-          )}
-        </div>
-      </div>
+            <MagneticButton
+              onClick={lockIn}
+              disabled={!pending || busy}
+              className="flex w-full items-center justify-center gap-2 rounded-2xl py-3.5 text-lg"
+            >
+              {busy ? <Loader2 size={18} className="animate-spin" aria-hidden /> : <Lock size={18} aria-hidden />}
+              Lock rating
+            </MagneticButton>
+          </>
+        )}
+        <p className="text-xs text-white/40">Scores stay secret until the final reveal 🤫</p>
+      </motion.section>
+
+      {/* In anonymous mode the list would give the author away (they never rate) */}
+      {!room.settings.anonymous && (
+        <ReadyDeck players={eligible} doneIds={raterIds} hostId={room.host_id} meId={me.id} label="Rated" />
+      )}
     </div>
   );
 }
+
+/** One puck per story in the shared order: rated ✓ / on now / up next */
+const StepRow = memo(function StepRow({ total, index }: { total: number; index: number }) {
+  return (
+    <section className="chip flex flex-col gap-2.5 rounded-2xl p-3" aria-label="Story progress">
+      <div className="flex items-center justify-between gap-3">
+        <span className="kicker text-white/60">Everyone&apos;s on</span>
+        <span className="display text-xl tabular-nums">
+          {index + 1}
+          <span className="text-white/40">/{total}</span>
+        </span>
+      </div>
+      <ol className="flex flex-wrap items-center gap-2">
+        {Array.from({ length: total }, (_, i) => {
+          const state = i < index ? "done" : i === index ? "now" : "next";
+          return (
+            <li
+              key={i}
+              aria-current={state === "now" ? "step" : undefined}
+              aria-label={`Story ${i + 1}: ${state === "done" ? "rated" : state === "now" ? "now playing" : "up next"}`}
+              className="relative flex h-9 w-9 items-center justify-center"
+            >
+              {state === "now" && (
+                <motion.span
+                  layoutId="focus-step"
+                  transition={{ type: "spring", bounce: 0.3, duration: 0.5 }}
+                  className="absolute inset-0 rounded-full border-2 border-ink bg-edge shadow-[3px_3px_0_var(--shadow-ink)]"
+                />
+              )}
+              <span
+                className={`relative flex h-full w-full items-center justify-center rounded-full text-sm font-black tabular-nums transition-[opacity,transform] duration-300 ${
+                  state === "done"
+                    ? "border-2 border-ink bg-ink text-paper"
+                    : state === "now"
+                    ? "scale-110 text-on-edge"
+                    : "border-2 border-dashed border-line text-white/45"
+                }`}
+              >
+                {state === "done" ? <Check size={15} strokeWidth={3} aria-hidden /> : i + 1}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+    </section>
+  );
+});

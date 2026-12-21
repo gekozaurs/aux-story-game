@@ -167,13 +167,11 @@ body::before {
   background: rgba(255, 255, 255, 0.16);
   border: 1px solid rgba(255, 255, 255, 0.28);
   backdrop-filter: blur(22px) saturate(160%);
-  -webkit-backdrop-filter: blur(22px) saturate(160%);
 }
 .glass-float {
   background: rgba(10, 10, 14, 0.38);
   border: 1px solid rgba(255, 255, 255, 0.16);
   backdrop-filter: blur(14px) saturate(150%);
-  -webkit-backdrop-filter: blur(14px) saturate(150%);
 }
 
 /* Sticky bars (header, mobile start bar): solid paper with an ink rule */
@@ -280,17 +278,12 @@ body::before {
   background-size: 8px 8px;
 }
 
-/* Player avatar ring: solid spot color (active) or ink hairline (left) */
+/* Story avatar ring: solid spot color */
 .story-ring {
   padding: 2px;
   border-radius: 9999px;
   background: var(--edge);
   box-shadow: 0 0 0 2px var(--ink);
-}
-.story-ring-off {
-  padding: 2px;
-  border-radius: 9999px;
-  background: var(--line);
 }
 
 .fade-top {
@@ -466,165 +459,714 @@ body::before {
   color: var(--g-ink);
   font-family: var(--font-archivo), Archivo, "Helvetica Neue", Arial, sans-serif;
 }
-/* The title gate never flashes for someone who already saw it this session */
-:root[data-intro="seen"] .intro-gate {
-  display: none;
+/* ---------- Title scene: the vinyl halftone record sleeve ----------
+   The whole title screen is printed in two inks that follow the theme:
+   dark = "rhythm" (hot pink paper, oxblood ink), light = "newsprint".
+   Same hexes as PRESETS in components/title/VinylHalftoneScene.tsx.
+   The How to Play dialog is portaled to <body>, so it gets the inks too. */
+.title-screen,
+.htp-layer {
+  --t-paper: #f2687c;
+  --t-ink: #1d070b;
+  --t-glow: #fff6c4;
+  --t-edge: #d63250;
+  --t-focus: #fff6c4;
+  --t-halo: color-mix(in srgb, #fff6c4 55%, transparent);
+}
+:root[data-theme="light"] .title-screen,
+:root[data-theme="light"] .htp-layer {
+  --t-paper: #ebe5d8;
+  --t-ink: #151311;
+  --t-glow: #ffffff;
+  --t-edge: #e3402a;
+  --t-focus: #e3402a;
+  --t-halo: color-mix(in srgb, #ffffff 60%, transparent);
+}
+.title-screen {
+  --g-paper: var(--t-paper);
+  --g-ink: var(--t-ink);
+  --g-accent: var(--t-edge);
+  --g-edge: var(--t-ink);
+  --on-edge: var(--t-glow);
+  --focus: var(--t-focus);
+  position: relative;
+  isolation: isolate;
+  min-height: 100dvh;
+  overflow: clip; /* the record bleeds off the edges */
+  /* Record geometry (mirrors the old vhpLayout). Portrait: the record hangs
+     from the top, centred, and the menu stacks under it. svh, not dvh: the
+     record must not resize while the mobile URL bar slides. */
+  --t-rv: min(100vw, 44svh);
+  --t-rcx: 50vw;
+  --t-rcy: 3svh;
+}
+/* Short phones: a smaller record so the keys stay above the fold */
+@media (max-height: 700px) {
+  .title-screen {
+    --t-rv: min(100vw, 38svh);
+  }
+}
+/* Landscape: the giant record on the left, the menu over the burst on the right */
+@media (min-aspect-ratio: 11/10) and (min-width: 820px) {
+  .title-screen {
+    --t-u: min(100svh, 60vw);
+    --t-rv: calc(var(--t-u) * 0.8);
+    --t-rcx: max(5vw, calc(var(--t-u) * 0.07));
+    --t-rcy: 50svh;
+    --t-col-left: calc(var(--t-rcx) + var(--t-rv) + clamp(20px, 3vw, 56px));
+    --t-pad-r: clamp(20px, 4vw, 64px);
+  }
 }
 
-.game-halftone {
+.vhs-root {
   position: absolute;
   inset: 0;
-  pointer-events: none;
-  background-image: radial-gradient(circle, var(--g-ink) 0 1.1px, transparent 1.7px);
-  background-size: 9px 9px;
-  opacity: 0.11;
-  -webkit-mask-image: radial-gradient(ellipse at 88% 88%, #000 0%, transparent 62%);
-  mask-image: radial-gradient(ellipse at 88% 88%, #000 0%, transparent 62%);
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none; /* only .vhs-hit takes the pointer */
+  background: var(--t-paper);
+  color: var(--t-ink);
+  -webkit-user-select: none;
+  user-select: none;
 }
-
-/* Big record in the corner. Layers, outer to inner, each owning one transform:
-   .game-record (position) > .game-record-deck (parallax + tilt, rAF)
-   > .game-record-disc (rotation, rAF; scratchable). The sheen never rotates. */
-.game-record {
+.vhs-canvas {
   position: absolute;
-  right: -20vmin;
-  bottom: -20vmin;
-  width: min(78vmin, 640px);
+  left: 0;
+  top: 0;
+  display: block;
+  max-width: none;
+}
+.vhs-dots {
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(circle, var(--t-ink) 0 46%, transparent 49%);
+  background-size: var(--vhs-cell, 9px) var(--vhs-cell, 9px);
+}
+/* Layers: .vhs-record (position) > .vhs-par (parallax, rAF) > svg g (spin, rAF) */
+.vhs-record {
+  position: absolute;
+  left: calc(var(--t-rcx) - var(--t-rv));
+  top: calc(var(--t-rcy) - var(--t-rv));
+  width: calc(var(--t-rv) * 2);
   aspect-ratio: 1;
-  perspective: 1400px;
-  pointer-events: none;
 }
-.game-record-deck {
+.vhs-par {
   position: absolute;
   inset: 0;
-  will-change: transform;
 }
-.game-record-disc {
+.vhs-hit {
   position: absolute;
   inset: 0;
   border-radius: 50%;
-  background: repeating-radial-gradient(circle at 50% 50%, #121110 0 2px, #1d1b19 2px 4px);
-  box-shadow: inset 0 0 0 2px #000, 8px 8px 0 var(--shadow-ink);
   pointer-events: auto;
-  cursor: grab;
   touch-action: none; /* the finger scratches, the page doesn't pan */
-  will-change: transform;
+  cursor: grab;
 }
-.game-record-disc[data-scratching] {
+.vhs-hit[data-scratch] {
   cursor: grabbing;
 }
-.game-record-label {
-  position: absolute;
-  inset: 33%;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  border: 2px solid #000;
-  background: var(--g-accent);
-  color: var(--on-edge);
-  font-family: var(--font-anton), Anton, Impact, sans-serif;
-  font-size: clamp(14px, 3vmin, 26px);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  line-height: 0.9;
-  text-align: center;
-}
-.game-record-label::after {
-  content: "";
-  position: absolute;
-  width: 7%;
-  aspect-ratio: 1;
-  border-radius: 50%;
-  background: var(--g-paper);
-}
-.game-record-sheen {
+.vhs-ring {
   position: absolute;
   inset: 0;
-  border-radius: 50%;
-  pointer-events: none;
-  background: conic-gradient(from 30deg, transparent 0 40deg, rgba(255, 255, 255, 0.1) 60deg, transparent 80deg 220deg, rgba(255, 255, 255, 0.07) 240deg, transparent 260deg);
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  animation: vhs-fade 900ms 200ms both;
 }
-.game-record-hint {
-  position: absolute;
-  top: 4%;
-  left: 2%;
-  display: none;
-  padding: 4px 10px 3px;
-  border: 2px solid var(--g-ink);
-  border-radius: 6px;
-  background: var(--glow);
-  color: #1d070b;
-  font-family: var(--font-anton), Anton, Impact, sans-serif;
-  font-size: 14px;
-  letter-spacing: 0.08em;
+.vhs-ring text {
+  font-family: var(--font-archivo), Archivo, "Helvetica Neue", Arial, sans-serif;
+  font-weight: 800;
+  letter-spacing: 0.32em;
   text-transform: uppercase;
-  transform: rotate(-10deg) skewX(-6deg);
+  fill: currentColor;
 }
-@media (hover: hover) and (pointer: fine) {
-  .game-record-hint {
+.vhs-label {
+  position: absolute;
+  left: 50%;
+  top: 71.3%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: var(--t-rv);
+  font-size: calc(var(--t-rv) * 0.05);
+  line-height: 1;
+  text-align: center;
+  transform: translate(-50%, -50%);
+  font-family: var(--font-archivo), Archivo, "Helvetica Neue", Arial, sans-serif;
+}
+.vhs-label > * {
+  display: block;
+  text-shadow: 0.05em 0.05em 0 color-mix(in srgb, var(--t-ink) 22%, transparent);
+  animation: vhs-rise 900ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.vhs-title {
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  animation-delay: 380ms !important;
+}
+.vhs-sub {
+  font-weight: 600;
+  font-size: 0.66em;
+  margin-top: 0.3em;
+  opacity: 0.92;
+  animation-delay: 460ms !important;
+}
+.vhs-big {
+  font-weight: 600;
+  font-size: 2.65em;
+  letter-spacing: -0.035em;
+  line-height: 0.95;
+  margin-top: 0.06em;
+  white-space: nowrap;
+  animation-delay: 540ms !important;
+}
+.vhs-big > b {
+  display: inline-block;
+  font-weight: inherit;
+}
+.vhs-aside {
+  display: inline-block;
+  vertical-align: top;
+  margin-left: 0.32em;
+  font-size: 0.24em;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  font-variant-numeric: tabular-nums;
+  transform: translateY(0.45em);
+  text-shadow: none;
+}
+.vhs-cred {
+  font-weight: 800;
+  font-size: 0.5em;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  line-height: 1.32;
+  margin-top: 0.55em;
+  animation-delay: 620ms !important;
+}
+.vhs-hint {
+  position: absolute;
+  left: clamp(16px, 2.6vmin, 34px);
+  bottom: clamp(14px, 2.4vmin, 30px);
+  display: none;
+  margin: 0;
+  padding: 0.85em 1.3em 0.8em 1.1em;
+  border-radius: 999px;
+  background: var(--t-ink);
+  color: var(--t-paper);
+  font-family: var(--font-archivo), Archivo, "Helvetica Neue", Arial, sans-serif;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  animation: vhs-fade 900ms 1400ms both;
+}
+.vhs-hint > i {
+  display: inline-block;
+  width: 0.7em;
+  height: 0.7em;
+  margin-right: 0.7em;
+  border-radius: 50%;
+  background: currentColor;
+  vertical-align: -0.02em;
+  animation: vhp-blink-alt 1s steps(2, start) infinite;
+}
+@keyframes vhs-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes vhs-rise {
+  from {
+    opacity: 0;
+    transform: translateY(0.6em);
+  }
+}
+
+/* ---------- Title menu over the burst ---------- */
+.title-layout {
+  position: relative;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  pointer-events: none; /* the record underneath stays scratchable */
+}
+.title-top {
+  position: absolute;
+  inset: 0 0 auto 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: max(14px, env(safe-area-inset-top)) clamp(14px, 3vw, 32px) 0;
+}
+.title-column {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(100% - 36px, 440px);
+  margin: 0 auto;
+  padding: calc(var(--t-rcy) + var(--t-rv) + 12px) 0 max(28px, env(safe-area-inset-bottom));
+}
+.title-stamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  width: fit-content;
+  padding: 0.75em 1.15em 0.7em;
+  border-radius: 999px;
+  background: var(--t-ink);
+  color: var(--t-paper);
+  /* invisible on paper, an outline on the ink burst */
+  box-shadow: 0 0 0 2px var(--t-paper);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.18em;
+  line-height: 1;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.title-display {
+  margin: 2px 0 8px;
+  font-family: var(--font-anton), Anton, Impact, "Arial Narrow Bold", sans-serif;
+  font-weight: 400;
+  font-size: clamp(44px, min(15vw, 8.5svh), 84px);
+  line-height: 0.88;
+  letter-spacing: 0.012em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--t-glow);
+}
+/* The lit stage of the old preloader: glow face, ink keyline, extruded edge,
+   chromatic slices that jump on the beat. Own transform (the .rise parent
+   owns the entrance one). */
+.title-line {
+  position: relative;
+  display: inline-block;
+  transform-origin: left bottom;
+  transform: skewX(-7deg) rotate(-3deg) scale(calc(1 + var(--vhp-beat, 0) * 0.03));
+  text-shadow:
+    -0.012em -0.012em 0 var(--t-ink),
+    0.012em -0.012em 0 var(--t-ink),
+    -0.012em 0.012em 0 var(--t-ink),
+    0.02em 0.02em 0 var(--t-edge),
+    0.035em 0.035em 0 var(--t-edge),
+    0.05em 0.05em 0 var(--t-edge),
+    0.065em 0.065em 0 var(--t-ink),
+    0 0 0.32em var(--t-halo);
+}
+.title-line::before,
+.title-line::after {
+  content: attr(data-text);
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  text-shadow: none;
+  mix-blend-mode: screen;
+  clip-path: inset(var(--vhp-slice, 40%) 0 calc(100% - var(--vhp-slice, 40%) - 18%) 0);
+}
+.title-line::before {
+  color: #ff2a55;
+  opacity: 0.55;
+  transform: translate(calc(-0.02em - var(--vhp-beat, 0) * 0.03em), 0.006em);
+}
+.title-line::after {
+  color: #2ae4ff;
+  opacity: 0.4;
+  transform: translate(calc(0.02em + var(--vhp-beat, 0) * 0.03em), -0.006em);
+}
+.title-tag {
+  max-width: 36ch;
+  margin: 0;
+  padding: 10px 14px;
+  border: 2px solid var(--t-ink);
+  border-radius: 10px;
+  background: var(--t-paper);
+  color: var(--t-ink);
+  box-shadow: 4px 4px 0 var(--t-edge);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
+  rotate: -1.2deg;
+  display: none; /* portrait: the record label + How to Play say it */
+}
+.title-alert {
+  pointer-events: auto;
+  display: flex;
+  gap: 12px;
+  padding: 14px;
+  border: 2px solid var(--t-ink);
+  border-radius: 12px;
+  background: var(--t-glow);
+  color: var(--t-ink);
+  box-shadow: 4px 4px 0 var(--t-edge);
+  font-size: 14px;
+  font-weight: 600;
+}
+.title-error {
+  min-height: 2.1rem;
+  width: fit-content;
+  margin: 0;
+  padding: 6px 12px;
+  border: 2px solid var(--t-ink);
+  border-radius: 10px;
+  background: var(--t-glow);
+  color: var(--t-ink);
+  font-size: 14px;
+  font-weight: 700;
+}
+.title-error[data-empty] {
+  visibility: hidden;
+}
+.title-foot {
+  margin-top: 2px;
+}
+
+@media (min-aspect-ratio: 11/10) and (min-width: 820px) {
+  .title-column {
+    --t-col-w: min(540px, calc(100% - var(--t-col-left) - var(--t-pad-r)));
+    width: var(--t-col-w);
+    margin: auto 0 auto calc(var(--t-col-left) + (100% - var(--t-col-left) - var(--t-pad-r) - var(--t-col-w)) / 2);
+    padding: 84px 0 40px;
+  }
+  .title-display {
+    /* vw-based twin of --t-col-w (a % inside font-size would mean the font size) */
+    font-size: min(calc(min(540px, 100vw - var(--t-col-left) - var(--t-pad-r)) / 3.6), 13svh, 156px);
+  }
+  .title-line {
+    display: block;
+    width: fit-content;
+  }
+  .vhs-label {
+    left: 59.4%;
+    top: 50%;
+    align-items: flex-start;
+    max-width: calc(var(--t-rv) * 0.525);
+    font-size: calc(var(--t-rv) * 0.0425);
+    text-align: left;
+    transform: translateY(-50%);
+  }
+}
+@media (min-aspect-ratio: 11/10) and (min-width: 820px) and (hover: hover) and (pointer: fine) {
+  .vhs-hint {
     display: block;
   }
 }
+@media (min-aspect-ratio: 11/10) and (min-width: 820px) and (min-height: 820px) {
+  .title-tag {
+    display: block;
+  }
+}
+/* Narrow phones: the ring already says "Side A", keep the header to the keys */
+@media (max-width: 479px) {
+  .title-top > .title-stamp {
+    display: none;
+  }
+  .title-top {
+    justify-content: flex-end;
+  }
+}
 
-/* Ambient equalizer behind the title, locked to TITLE_BPM. Sharp attack on
-   the beat, slow decay: it reads as a kick drum, not a wobble. scaleY only. */
-.title-eq {
+/* Keys on the title: edge band + ink rim so the depth reads on paper and on the burst */
+.title-screen .arcade-btn {
+  --arc-halo: 0 0 0 transparent;
+  box-shadow: 0 5px 0 var(--t-edge), 0 7px 0 var(--t-ink), var(--arc-halo);
+}
+.title-screen .arcade-btn:active:not(:disabled) {
+  transform: translateY(6px);
+  box-shadow: 0 0 0 var(--t-edge), 0 1px 0 var(--t-ink), var(--arc-halo);
+}
+@media (hover: hover) and (pointer: fine) {
+  .title-screen .arcade-btn:hover:not(:disabled) {
+    box-shadow: 0 8px 0 var(--t-edge), 0 10px 0 var(--t-ink), var(--arc-halo);
+  }
+  .title-screen .arcade-btn:hover:active:not(:disabled) {
+    transform: translateY(6px);
+    box-shadow: 0 0 0 var(--t-edge), 0 1px 0 var(--t-ink), var(--arc-halo);
+  }
+}
+/* The play key: lit glow face, halo breathing on the beat */
+.title-screen .title-play {
+  --arc-halo: 0 0 calc(10px + var(--vhp-beat, 0) * 22px) var(--t-halo);
+  background: var(--t-glow);
+  color: var(--t-ink);
+}
+.title-screen .game-input,
+.title-screen .code-slot {
+  box-shadow: 0 4px 0 var(--t-edge);
+}
+
+/* ---------- How to Play: stamp + record-sleeve dialog ---------- */
+.htp-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 16px 0 8px;
+  border: 2px solid var(--g-ink);
+  border-radius: 999px;
+  background: var(--g-paper);
+  color: var(--g-ink);
+  box-shadow: 3px 3px 0 var(--g-ink);
+  font-family: var(--font-anton), Anton, Impact, sans-serif;
+  font-size: 16px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  rotate: -2deg;
+  transition:
+    transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    rotate 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    box-shadow 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.htp-toggle:active {
+  transform: translate(3px, 3px);
+  box-shadow: 0 0 0 var(--g-ink);
+  transition-duration: 40ms;
+}
+@media (hover: hover) and (pointer: fine) {
+  .htp-toggle:hover {
+    rotate: 0deg;
+    transform: translate(-1px, -1px);
+    box-shadow: 5px 5px 0 var(--g-ink);
+  }
+  .htp-toggle:hover:active {
+    transform: translate(3px, 3px);
+    box-shadow: 0 0 0 var(--g-ink);
+  }
+}
+.htp-toggle-q {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 2px solid var(--g-ink);
+  border-radius: 50%;
+  background: var(--g-accent);
+  color: var(--on-edge);
+  font-size: 15px;
+  line-height: 1;
+}
+.htp-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: grid;
+  place-items: center;
+  padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+}
+.htp-backdrop {
   position: absolute;
-  inset: auto -4% 6% -2%;
-  height: 78%;
-  display: flex;
-  align-items: flex-end;
-  gap: 1.1%;
+  inset: 0;
+  background: color-mix(in srgb, var(--t-ink) 74%, transparent);
+  backdrop-filter: blur(3px);
+}
+.htp-sheet {
+  position: relative;
+  width: min(560px, 100%);
+  max-height: min(88svh, 780px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 22px 22px 22px;
+  border: 3px solid var(--t-ink);
+  border-radius: 18px;
+  background: var(--t-paper);
+  color: var(--t-ink);
+  box-shadow: 8px 8px 0 var(--t-edge), 14px 14px 0 var(--t-ink);
+  font-family: var(--font-archivo), Archivo, "Helvetica Neue", Arial, sans-serif;
+}
+.htp-dots {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
   pointer-events: none;
-  color: var(--g-accent);
+  background-image: radial-gradient(circle, var(--t-ink) 0 1.3px, transparent 1.9px);
+  background-size: 8px 8px;
   opacity: 0.2;
-  z-index: -1;
+  mask-image: radial-gradient(circle at 100% 0%, #000 0%, transparent 60%);
 }
-.title-eq > span {
-  flex: 1;
-  height: var(--h);
-  background: currentColor;
-  border-radius: 2px 2px 0 0;
-  transform-origin: bottom;
-  transform: scaleY(var(--lo));
-  animation: eq-kick calc(var(--beat) * var(--beats)) cubic-bezier(0.2, 0.7, 0.3, 1) infinite;
-  animation-delay: calc(var(--beat) * var(--d) * -1);
-  will-change: transform;
+.htp-head {
+  position: relative;
+  padding-right: 56px;
+  margin-bottom: 18px;
 }
-@keyframes eq-kick {
-  0% {
-    transform: scaleY(1);
-  }
-  100% {
-    transform: scaleY(var(--lo));
+.htp-kicker {
+  display: inline-block;
+  margin: 0 0 10px;
+  padding: 0.7em 1.1em 0.65em;
+  border-radius: 999px;
+  background: var(--t-ink);
+  color: var(--t-paper);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.18em;
+  line-height: 1;
+  text-transform: uppercase;
+}
+.htp-title {
+  margin: 0;
+  width: fit-content;
+  font-family: var(--font-anton), Anton, Impact, sans-serif;
+  font-weight: 400;
+  font-size: clamp(40px, 11vw, 60px);
+  line-height: 0.9;
+  text-transform: uppercase;
+  color: var(--t-glow);
+  transform: skewX(-7deg) rotate(-2deg);
+  transform-origin: left bottom;
+  text-shadow:
+    -0.015em -0.015em 0 var(--t-ink),
+    0.015em -0.015em 0 var(--t-ink),
+    -0.015em 0.015em 0 var(--t-ink),
+    0.03em 0.03em 0 var(--t-edge),
+    0.05em 0.05em 0 var(--t-edge),
+    0.07em 0.07em 0 var(--t-ink);
+}
+.htp-x {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 2px solid var(--t-ink);
+  border-radius: 50%;
+  background: var(--t-paper);
+  color: var(--t-ink);
+  box-shadow: 0 3px 0 var(--t-ink);
+  transition: transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.htp-x:active {
+  transform: translateY(3px);
+  box-shadow: 0 0 0 var(--t-ink);
+  transition-duration: 40ms;
+}
+@media (hover: hover) and (pointer: fine) {
+  .htp-x:hover {
+    transform: translateY(-2px) rotate(-8deg);
+    box-shadow: 0 5px 0 var(--t-ink);
   }
 }
-/* The whole title block kicks very slightly on the beat */
-.title-kick {
-  animation: title-kick var(--beat) cubic-bezier(0.2, 0.7, 0.3, 1) infinite;
+.htp-steps {
+  position: relative;
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
-@keyframes title-kick {
-  0% {
-    transform: scale(1.012);
+.htp-step {
+  display: grid;
+  grid-template-columns: 46px 1fr;
+  gap: 14px;
+  align-items: start;
+  padding: 12px 14px 12px 12px;
+  border: 2px solid var(--t-ink);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--t-glow) 38%, var(--t-paper));
+  box-shadow: 4px 4px 0 var(--t-ink);
+}
+.htp-step:nth-child(odd) {
+  rotate: -0.5deg;
+}
+.htp-step:nth-child(even) {
+  rotate: 0.6deg;
+}
+.htp-num {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border: 2px solid var(--t-ink);
+  border-radius: 50%;
+  background: var(--t-ink);
+  color: var(--t-glow);
+  box-shadow: 3px 3px 0 var(--t-edge);
+  font-family: var(--font-anton), Anton, Impact, sans-serif;
+  font-size: 26px;
+  line-height: 1;
+}
+.htp-step-title {
+  margin: 2px 0 4px;
+  font-family: var(--font-anton), Anton, Impact, sans-serif;
+  font-weight: 400;
+  font-size: 21px;
+  line-height: 1.05;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  transform: skewX(-6deg);
+  transform-origin: left bottom;
+}
+.htp-step-body {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.38;
+}
+.htp-go {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  margin-top: 20px;
+  padding: 12px 16px;
+  border: 2px solid var(--t-ink);
+  border-radius: 14px;
+  background: var(--t-glow);
+  color: var(--t-ink);
+  box-shadow: 0 5px 0 var(--t-edge), 0 7px 0 var(--t-ink);
+  font-family: var(--font-anton), Anton, Impact, sans-serif;
+  font-size: 22px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  transition: transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.htp-go:active {
+  transform: translateY(6px);
+  box-shadow: 0 0 0 var(--t-edge), 0 1px 0 var(--t-ink);
+  transition-duration: 40ms;
+}
+@media (hover: hover) and (pointer: fine) {
+  .htp-go:hover {
+    transform: translateY(-3px) skewX(-4deg);
+    box-shadow: 0 8px 0 var(--t-edge), 0 10px 0 var(--t-ink);
   }
-  35%,
-  100% {
-    transform: scale(1);
+}
+@media (max-width: 479px) {
+  .htp-sheet {
+    padding: 18px 16px;
+    box-shadow: 6px 6px 0 var(--t-edge), 10px 10px 0 var(--t-ink);
   }
+  .htp-step {
+    grid-template-columns: 38px 1fr;
+    gap: 12px;
+    padding: 10px 12px 10px 10px;
+  }
+  .htp-num {
+    width: 38px;
+    height: 38px;
+    font-size: 21px;
+  }
+  .htp-step-title {
+    font-size: 19px;
+  }
+}
+.htp-layer :focus-visible {
+  outline: 3px solid var(--t-edge);
+  outline-offset: 3px;
 }
 
-/* Staggered entrance. On a first visit it starts when the preloader's ink
-   flood lifts (data-entered); returning visitors (intro seen) get it on load. */
+/* Staggered entrance: plays on load, every visit (there is no intro gate). */
 .rise {
-  opacity: 0;
-}
-[data-entered="true"] .rise,
-:root[data-intro="seen"] .rise {
   animation: rise 700ms cubic-bezier(0.16, 1, 0.3, 1) both;
-  animation-delay: calc(var(--i, 0) * 70ms + var(--rise-base, 0ms));
-}
-[data-entered="true"] {
-  --rise-base: 260ms; /* let the flood clear the title first */
+  animation-delay: calc(var(--i, 0) * 70ms + 220ms);
 }
 @keyframes rise {
   from {
@@ -636,6 +1178,7 @@ body::before {
     transform: none;
   }
 }
+
 
 /* Leaving for a room: content drops away, a spot-color wipe covers the screen */
 .game-content {
@@ -682,24 +1225,6 @@ body::before {
   from {
     opacity: 0;
   }
-}
-
-.game-title {
-  font-family: var(--font-anton), Anton, Impact, "Arial Narrow Bold", sans-serif;
-  font-weight: 400;
-  text-transform: uppercase;
-  line-height: 0.84;
-  letter-spacing: 0.005em;
-  font-size: clamp(76px, 19vw, 176px);
-  transform: skewX(-7deg) rotate(-3deg);
-  transform-origin: left bottom;
-  text-shadow: 0.035em 0.035em 0 var(--g-accent), 0.07em 0.07em 0 var(--g-edge);
-}
-.game-kicker {
-  font-weight: 800;
-  font-size: 12px;
-  letter-spacing: 0.22em;
-  text-transform: uppercase;
 }
 
 /* Arcade keys. Three transforms compose without fighting:
@@ -771,19 +1296,19 @@ body::before {
 
 .game-input {
   width: 100%;
-  border: 2px solid var(--g-ink);
+  border: 2px solid var(--g-ink, var(--ink));
   border-radius: 12px;
-  background: var(--g-paper);
-  color: var(--g-ink);
+  background: var(--g-paper, var(--surface, var(--paper)));
+  color: var(--g-ink, var(--ink));
   font-size: 16px; /* no iOS zoom */
   font-weight: 600;
   outline: none;
 }
 .game-input::placeholder {
-  color: var(--g-muted);
+  color: var(--g-muted, color-mix(in oklab, var(--ink) 60%, transparent));
 }
 .game-input:focus-visible {
-  outline: 3px solid var(--g-accent);
+  outline: 3px solid var(--g-accent, var(--edge));
   outline-offset: 2px;
 }
 
@@ -847,5 +1372,461 @@ body::before {
 @keyframes vhp-blink-alt {
   to {
     opacity: 0.2;
+  }
+}
+
+
+/* =====================================================================
+   Room screens (lobby + gameplay): same two-ink system as the title
+   ===================================================================== */
+
+/* Primary keys in the room are magnetic too: `translate` (JS pull) composes
+   with `transform` (hover lift / press sink) and `scale` (release snap). */
+.btn-primary {
+  transition:
+    transform 120ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    translate 380ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    box-shadow 120ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 160ms ease;
+}
+
+/* ---------- Animated halftone backdrop ----------
+   Two dot plates on oversized layers that drift by an exact multiple of
+   their tile (seamless loop), plus a soft beat pulse. Transform + opacity
+   only, so it stays on the compositor. Masks live on the static parent. */
+.room-halftone {
+  position: fixed;
+  inset: 0;
+  z-index: -5;
+  pointer-events: none;
+  overflow: hidden;
+  contain: strict;
+}
+.room-halftone > i {
+  position: absolute;
+  inset: -64px;
+  display: block;
+  will-change: transform, opacity;
+}
+.room-halftone .ht-ink {
+  background-image: radial-gradient(circle, var(--ink) 0 1.1px, transparent 1.7px);
+  background-size: 10px 10px;
+  opacity: 0.1;
+  -webkit-mask-image: radial-gradient(ellipse at 100% 100%, #000 0%, transparent 55%),
+    radial-gradient(ellipse at 0% 0%, #000 0%, transparent 40%);
+  mask-image: radial-gradient(ellipse at 100% 100%, #000 0%, transparent 55%),
+    radial-gradient(ellipse at 0% 0%, #000 0%, transparent 40%);
+  animation: ht-drift-a 16s linear infinite, ht-pulse var(--beat2, 1.07s) cubic-bezier(0.2, 0.7, 0.3, 1) infinite;
+}
+.room-halftone .ht-edge {
+  background-image: radial-gradient(circle, var(--edge) 0 1.6px, transparent 2.3px);
+  background-size: 16px 16px;
+  opacity: 0.13;
+  -webkit-mask-image: radial-gradient(ellipse at 0% 100%, #000 0%, transparent 42%),
+    radial-gradient(ellipse at 100% 0%, #000 0%, transparent 30%);
+  mask-image: radial-gradient(ellipse at 0% 100%, #000 0%, transparent 42%),
+    radial-gradient(ellipse at 100% 0%, #000 0%, transparent 30%);
+  animation: ht-drift-b 22s linear infinite;
+}
+@keyframes ht-drift-a {
+  to {
+    transform: translate3d(-40px, -40px, 0);
+  }
+}
+@keyframes ht-drift-b {
+  to {
+    transform: translate3d(48px, -32px, 0);
+  }
+}
+@keyframes ht-pulse {
+  0% {
+    opacity: 0.15;
+  }
+  40%,
+  100% {
+    opacity: 0.09;
+  }
+}
+
+/* ---------- Custom vinyl cursor (fine pointers only) ---------- */
+@media (hover: hover) and (pointer: fine) {
+  html[data-vinyl-cursor],
+  html[data-vinyl-cursor] * {
+    cursor: none !important;
+  }
+  html[data-vinyl-cursor] :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea, [contenteditable="true"]) {
+    cursor: text !important;
+  }
+}
+.vc {
+  position: fixed;
+  inset: 0 auto auto 0;
+  z-index: 2147483000;
+  pointer-events: none;
+  contain: layout style;
+}
+.vc[data-hidden] {
+  display: none;
+}
+/* Each layer owns one job: .vc-pos = position (rAF), .vc-body = state scale
+   (CSS transition), .vc-disc = spin (keyframes). Never the same element. */
+.vc-pos {
+  position: absolute;
+  top: 0;
+  left: 0;
+  will-change: transform;
+}
+.vc-ring {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 38px;
+  height: 38px;
+  margin: -19px 0 0 -19px;
+  border-radius: 50%;
+  border: 2px solid var(--edge);
+  opacity: 0.55;
+  transition: width 220ms cubic-bezier(0.2, 0.8, 0.2, 1), height 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    margin 220ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 200ms ease, border-color 200ms ease;
+}
+.vc[data-state="hover"] .vc-ring {
+  width: 52px;
+  height: 52px;
+  margin: -26px 0 0 -26px;
+  opacity: 0.9;
+  border-style: dashed;
+}
+.vc[data-state="grab"] .vc-ring {
+  border-color: var(--glow);
+  opacity: 0.8;
+}
+.vc[data-state="text"] .vc-ring,
+.vc[data-state="text"] .vc-body {
+  opacity: 0;
+}
+.vc-body {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 22px;
+  height: 22px;
+  margin: -11px 0 0 -11px;
+  transition: transform 180ms cubic-bezier(0.34, 1.56, 0.64, 1), opacity 150ms ease;
+}
+.vc[data-state="hover"] .vc-body {
+  transform: scale(0.82);
+}
+.vc[data-state="grab"] .vc-body {
+  transform: scale(1.15);
+}
+.vc[data-down] .vc-body {
+  transform: scale(0.62);
+  transition-duration: 60ms;
+}
+.vc-disc {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: repeating-radial-gradient(circle at 50% 50%, #121110 0 1.5px, #24211f 1.5px 3px);
+  box-shadow: 0 0 0 2px var(--ink), 2px 2px 0 2px var(--shadow-ink);
+  animation: vinyl-spin 1.8s linear infinite;
+}
+.vc-disc::before {
+  content: "";
+  position: absolute;
+  inset: 32%;
+  border-radius: 50%;
+  background: var(--edge);
+}
+.vc-disc::after {
+  content: "";
+  position: absolute;
+  top: 18%;
+  left: 46%;
+  width: 8%;
+  height: 22%;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.55);
+}
+.vc[data-state="hover"] .vc-disc {
+  animation-duration: 0.6s;
+}
+/* Tonearm swings onto the record over interactive targets */
+.vc-arm {
+  position: absolute;
+  top: -15px;
+  left: 6px;
+  width: 22px;
+  height: 22px;
+  color: var(--ink);
+  transform-origin: 85% 10%;
+  transform: rotate(-55deg);
+  opacity: 0;
+  transition: transform 220ms cubic-bezier(0.34, 1.56, 0.64, 1), opacity 140ms ease;
+}
+.vc[data-state="hover"] .vc-arm {
+  transform: rotate(0deg);
+  opacity: 1;
+}
+.vc-burst {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 18px;
+  height: 18px;
+  margin: -9px 0 0 -9px;
+  border-radius: 50%;
+  border: 2px solid var(--edge);
+  pointer-events: none;
+}
+.vc-spark {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 3px;
+  height: 9px;
+  margin: -4.5px 0 0 -1.5px;
+  border-radius: 2px;
+  background: var(--glow);
+  box-shadow: 0 0 0 1px var(--ink);
+  pointer-events: none;
+}
+
+/* ---------- Lobby sticker flood ----------
+   .sf-pos = position + base rotation (static), .sf-pop = one-shot pop-in,
+   .sf-float = idle float / wobble. Pure decoration, never takes a click. */
+.sticker-flood {
+  position: fixed;
+  inset: 0;
+  z-index: -2;
+  pointer-events: none;
+  overflow: hidden;
+}
+.sf-pos {
+  position: absolute;
+  width: var(--s);
+  height: var(--s);
+  transform: translate(-50%, -50%) rotate(var(--r));
+}
+.sf-pop {
+  width: 100%;
+  height: 100%;
+  animation: sf-pop 620ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  animation-delay: var(--d);
+}
+.sf-float {
+  width: 100%;
+  height: 100%;
+  animation: sf-float var(--f) ease-in-out infinite alternate;
+  animation-delay: calc(var(--d) * -3);
+}
+.sf-float[data-spin] {
+  animation: vinyl-spin var(--f) linear infinite;
+}
+.sf-float > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+@keyframes sf-pop {
+  from {
+    transform: scale(0) rotate(-35deg);
+    opacity: 0;
+  }
+}
+@keyframes sf-float {
+  from {
+    transform: translate3d(0, 0, 0) rotate(-4deg);
+  }
+  to {
+    transform: translate3d(0, -12px, 0) rotate(5deg);
+  }
+}
+
+/* ---------- 3D tilt for the story card ----------
+   .tilt (perspective) > .tilt-layer (rotate, rAF, no CSS transition) > card */
+.tilt {
+  perspective: 1100px;
+}
+.tilt-layer {
+  position: relative;
+  will-change: transform;
+}
+.tilt-sheen {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  border-radius: 22px;
+  pointer-events: none;
+  opacity: 0;
+  mix-blend-mode: soft-light;
+  background: radial-gradient(
+    circle at var(--sx, 50%) var(--sy, 30%),
+    rgba(255, 255, 255, 0.75) 0%,
+    rgba(255, 255, 255, 0.18) 22%,
+    transparent 55%
+  );
+  transition: opacity 260ms ease;
+}
+.tilt[data-hot] .tilt-sheen {
+  opacity: 1;
+}
+
+/* ---------- Phase wipe between screens ---------- */
+.phase-wipe {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  pointer-events: none;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+.phase-wipe-band {
+  position: absolute;
+  left: -10%;
+  right: -10%;
+  height: 46vh;
+  background: var(--edge);
+  border-block: 3px solid var(--ink);
+  box-shadow: 0 10px 0 var(--shadow-ink);
+  animation: pw-band 1050ms cubic-bezier(0.7, 0, 0.2, 1) both;
+}
+.phase-wipe-band::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(circle, var(--ink) 0 1.2px, transparent 1.8px);
+  background-size: 9px 9px;
+  opacity: 0.18;
+}
+.phase-wipe-text {
+  position: relative;
+  text-align: center;
+  color: var(--on-edge);
+  animation: pw-text 1050ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@keyframes pw-band {
+  0% {
+    transform: translateY(120vh) skewY(-8deg);
+  }
+  32%,
+  62% {
+    transform: translateY(0) skewY(-5deg);
+  }
+  100% {
+    transform: translateY(-130vh) skewY(-8deg);
+  }
+}
+@keyframes pw-text {
+  0%,
+  18% {
+    opacity: 0;
+    transform: translateY(60px) skewX(-8deg) scale(0.9);
+  }
+  36%,
+  60% {
+    opacity: 1;
+    transform: translateY(0) skewX(-7deg) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-80px) skewX(-7deg) scale(1.04);
+  }
+}
+
+/* ---------- Stage + HUD ---------- */
+/* The story sits on a printed "stage": spot-color slab with dot screen */
+.stage {
+  position: relative;
+  isolation: isolate;
+}
+.stage::before {
+  content: "";
+  position: absolute;
+  inset: 8% 4% 2%;
+  z-index: -1;
+  border-radius: 28px;
+  background-image: radial-gradient(circle, var(--edge) 0 1.6px, transparent 2.2px);
+  background-size: 12px 12px;
+  opacity: 0.32;
+  transform: rotate(-3deg);
+}
+
+/* Cards lift on hover (desktop), print-shift on press */
+.card-hover {
+  transition: transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@media (hover: hover) and (pointer: fine) {
+  .card-hover:hover {
+    transform: translate(-2px, -2px);
+    box-shadow: 6px 6px 0 var(--shadow-ink);
+  }
+}
+
+/* Secondary arcade chip (copy, invite, tabs ...) */
+.key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4em;
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 700;
+  box-shadow: 0 3px 0 var(--shadow-ink);
+  transition: transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 140ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    background-color 160ms ease, color 160ms ease;
+}
+.key:active:not(:disabled) {
+  transform: translateY(3px);
+  box-shadow: 0 0 0 var(--shadow-ink);
+  transition-duration: 40ms;
+}
+@media (hover: hover) and (pointer: fine) {
+  .key:hover:not(:disabled) {
+    transform: translateY(-2px) rotate(-1deg);
+    box-shadow: 0 5px 0 var(--shadow-ink);
+  }
+  .key:hover:active:not(:disabled) {
+    transform: translateY(3px);
+    box-shadow: 0 0 0 var(--shadow-ink);
+  }
+}
+.key[aria-pressed="true"],
+.key[data-on] {
+  background: var(--edge);
+  color: var(--on-edge);
+}
+
+/* Player sleeve (lobby deck): pops in on join */
+.sleeve-empty {
+  border: 2px dashed color-mix(in oklab, var(--ink) 35%, transparent);
+  border-radius: 16px;
+}
+
+/* Lock-in / rated stamp slam */
+.stamp-slam {
+  animation: stamp-slam 420ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+@keyframes stamp-slam {
+  from {
+    opacity: 0;
+    transform: scale(2.2) rotate(-18deg);
+  }
+}
+
+/* Search overlay: blurred backdrop over the game */
+.overlay-scrim {
+  background: color-mix(in oklab, var(--paper) 80%, transparent);
+  backdrop-filter: blur(14px) saturate(130%);
+}
+@media (max-width: 1023px) {
+  .sf-pos {
+    opacity: 0.4;
+    width: calc(var(--s) * 0.62);
+    height: calc(var(--s) * 0.62);
   }
 }
