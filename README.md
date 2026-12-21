@@ -110,10 +110,47 @@ supabase/                    setup_all.sql + migrations
 
 ## Known limitations
 
-- **YouTube quota:** the default API quota allows about 100 song searches per day across all players.
-- **Autoplay:** browsers sometimes block audio until you tap the page; a Play button appears when that happens.
-- **Saved boards** live in your browser's localStorage, per display name: they don't sync between devices.
-- Not yet tested at scale: large rooms, many simultaneous rooms, long sessions on older phones.
+Where the beta stops and what to fix before scaling past friend groups.
+
+### Vercel & Hosting
+
+- **Shared outbound IP:** `/api/boards/preview`, `/api/images/random` and `/api/music/search` call Pinterest, Unsplash/Pexels and YouTube from Vercel's shared egress IPs, so upstream throttling can hit every room at once. None of them cache results across requests.
+- **YouTube quota:** the default YouTube Data API quota is 10,000 units/day (a search costs 100), so about 100 song searches per day across all players. When it runs out, search falls back to 12 demo tracks.
+- **Serverless cold starts and timeouts:** the first request after idle is slower, and slow upstream feeds can hit the function time limit.
+- **Stateless hosting:** no server holds game state; every room depends on Supabase Realtime for sync.
+- **Hobby-tier limits:** function invocations, bandwidth and build minutes are capped, and the free tier is not meant for commercial traffic.
+- **Local testing quirks:** phones testing against `next dev` on a LAN IP need that origin allowed in the dev config. YouTube embeds and autoplay behave differently on `localhost` than on the deployed HTTPS domain.
+
+### Supabase & Realtime
+
+- **Free-tier pausing:** inactive projects are paused and must be resumed manually from the dashboard.
+- **Realtime caps:** concurrent connections and messages per second are limited per plan. Each player holds a channel for room state and presence, plus one for reactions and reveal broadcasts.
+- **Storage growth:** players can upload private photos to the `story-images` bucket. Files are removed when a player deletes one in the app, but nothing cleans up images or rows from finished or abandoned rooms, so storage and egress keep growing.
+- **Open database policies:** all writes are client-side calls in `src/lib/actions.ts` using the anon key. RLS is enabled, but the policies allow everything (`using (true) with check (true)`). Anyone with the public key can read or change any room.
+- **No accounts:** players are identified by a per-browser player id and a display name. There's no login, so there's no protection against impersonation and no history across devices.
+
+### Architecture & Scaling
+
+- **The host's browser runs the game:** phase changes, timers and story advances run in the host's browser (`useHostAutomation.ts`), and `useHostFailover.ts` hands the role over when the host leaves. Browsers throttle timers in background tabs, so a host who switches apps or locks their phone can delay the room until failover kicks in.
+- **Saved boards stay on one device:** `savedBoards.ts` stores them in `localStorage`, shared by every player name on that browser. They don't sync between devices and disappear if site data is cleared.
+- **No rate limiting:** there's no `proxy.ts` / `middleware.ts` (Next 16 renamed middleware to proxy), so the API routes and Supabase writes have no per-client limits or abuse protection.
+- **External dependencies are fragile:** Pinterest boards are read from their public RSS feeds and page markup, which can change or be blocked. YouTube videos can be removed, region-locked or have embedding disabled by the uploader.
+
+### Media, Mobile & Audio
+
+- **Audio unlock:** iOS Safari and Android Chrome only allow sound after a user gesture.
+  - In rooms, the first tap starts waiting stories, and a "Tap for sound" button covers the cases where the browser still blocks playback.
+  - On the title screen, a scratch made as the very first touch on Android is silent.
+  - Low Power Mode on iPhone can still refuse playback.
+- **Mobile viewport:** layout relies on `100dvh`/`svh` and `env(safe-area-inset-*)`. Floating browser bars (iOS Safari) and in-app browsers (Discord, Instagram) are the most likely places for clipping or overlap.
+- **Heavy visual effects:** the WebGL halftone scene, animated halftone backdrop, sticker flood and phase wipes always run (there's deliberately no reduced-motion fallback), which can drain battery or drop frames on low-end phones.
+- **Sync isn't frame-accurate:** everyone sees the same story at the same time (story order and index are shared), but each device loads its own YouTube player. Audio can drift by a second or two between players.
+
+### Codebase & Testing
+
+- **Large files:** `globals.css` (~1.9k lines), `Lobby.tsx` (~880), `StoryCard.tsx` (~670), `actions.ts` (~600), `VinylHalftoneScene.tsx` (~540) and `Submission.tsx` (~540) are big candidates for splitting.
+- **No automated tests or CI:** there are no unit, integration or end-to-end tests and no GitHub Actions workflow. Checks are `tsc`, ESLint and `next build` run by hand. Multiplayer flows (auto-lock timing, failover, vote counting) have only been tested manually.
+- **Not yet tested at scale:** large rooms, many simultaneous rooms and long sessions on older phones.
 
 ## Branches
 
