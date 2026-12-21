@@ -323,12 +323,21 @@ export default function Home() {
             </p>
           </form>
 
-          <p className="rise title-stamp title-foot self-start" style={rise(6)}>
-            <span className="game-blink" aria-hidden>
-              ●
-            </span>{" "}
-            {mode === "join" ? "Type the code · press Enter" : "Type a name · press Enter"}
-          </p>
+          <div className="rise flex flex-wrap items-center gap-x-3 gap-y-1 self-start" style={rise(6)}>
+            <p className="title-stamp title-foot">
+              <span className="game-blink" aria-hidden>
+                ●
+              </span>{" "}
+              {mode === "join" ? "Type the code · press Enter" : "Type a name · press Enter"}
+            </p>
+            <span
+              className="mt-0.5 font-mono text-[11px] font-bold tracking-[0.14em] opacity-60"
+              style={{ color: "var(--t-ink)" }}
+              title="Build version"
+            >
+              v{process.env.NEXT_PUBLIC_APP_VERSION}
+            </span>
+          </div>
         </section>
       </div>
 
