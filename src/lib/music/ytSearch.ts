@@ -8,7 +8,8 @@ import { envFlag, rankCandidates, type TargetTrack, type VideoCandidate } from "
  * the official API both came up empty. Off with MUSIC_YTSEARCH_ENABLED=false.
  */
 
-const TIMEOUT_MS = 6000;
+/** Typical scrape: 1.5–3.5s */
+const TIMEOUT_MS = 5000;
 
 export function ytSearchEnabled(): boolean {
   return envFlag("MUSIC_YTSEARCH_ENABLED");
@@ -22,7 +23,11 @@ export async function resolveWithYtSearch(target: TargetTrack): Promise<YtSearch
   const query = `${target.artist} ${target.title}`.trim();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error("yt-search timed out")), TIMEOUT_MS);
+    timer = setTimeout(() => {
+      const e = new Error(`yt-search timed out after ${TIMEOUT_MS}ms`);
+      e.name = "TimeoutError";
+      reject(e);
+    }, TIMEOUT_MS);
   });
   try {
     const res = await Promise.race([yts({ query, pages: 1 }), timeout]);

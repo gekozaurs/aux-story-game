@@ -1922,3 +1922,226 @@ html[data-gesturing] [data-gesture] * {
   -webkit-touch-callout: none;
   -webkit-user-drag: none;
 }
+
+/* ---------------------------------------------------------------------
+   Room chat: sticker toggle + side panel (RoomChat.tsx)
+   --------------------------------------------------------------------- */
+.chat-panel {
+  background: var(--surface);
+  border: 2px solid var(--ink);
+  box-shadow: 5px 5px 0 var(--shadow-ink);
+  will-change: transform, opacity;
+}
+.chat-list {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+  -webkit-overflow-scrolling: touch;
+}
+.chat-toggle {
+  background: var(--edge);
+  color: var(--on-edge);
+  border: 3px solid var(--ink);
+  box-shadow: 3px 4px 0 var(--shadow-ink);
+  transform: rotate(-6deg);
+  transition: transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.chat-toggle[aria-expanded="true"] {
+  transform: rotate(0deg);
+  background: var(--ink);
+  color: var(--paper);
+}
+.chat-toggle:active {
+  transform: rotate(-2deg) translateY(3px);
+  box-shadow: 1px 1px 0 var(--shadow-ink);
+  transition-duration: 50ms;
+}
+@media (hover: hover) and (pointer: fine) {
+  .chat-toggle:hover {
+    transform: rotate(-10deg) scale(1.05);
+    box-shadow: 4px 6px 0 var(--shadow-ink);
+  }
+  .chat-toggle[aria-expanded="true"]:hover {
+    transform: rotate(0deg) scale(1.05);
+  }
+}
+.chat-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  border: 2px solid var(--ink);
+  border-radius: 9999px;
+  background: var(--glow);
+  color: #1d070b;
+  font-size: 11px;
+  font-weight: 900;
+  line-height: 1;
+}
+.chat-bubble {
+  background: var(--surface-2);
+  border: 2px solid var(--ink);
+  border-radius: 16px 16px 16px 6px;
+}
+.chat-bubble-mine {
+  background: var(--edge);
+  color: var(--on-edge);
+  border-radius: 16px 16px 6px 16px;
+  box-shadow: 2px 2px 0 var(--shadow-ink);
+}
+.chat-in {
+  animation: chat-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes chat-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.97);
+  }
+}
+
+/* ---------------------------------------------------------------------
+   Story controls: volume sticker slider + side rail (VolumeControl.tsx,
+   StoryPlayer.tsx, Reactions.tsx)
+   --------------------------------------------------------------------- */
+.vol-pill {
+  background: var(--surface);
+  color: var(--ink);
+  border: 2px solid var(--ink);
+  box-shadow: 3px 3px 0 var(--shadow-ink);
+}
+.vol-mute {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9999px;
+  border: 2px solid var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+  transition: transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1), background-color 160ms ease, color 160ms ease;
+}
+.vol-mute[data-off] {
+  background: var(--edge);
+  color: var(--on-edge);
+}
+.vol-mute-lg {
+  width: 56px;
+  height: 56px;
+  border-width: 3px;
+  box-shadow: 3px 3px 0 var(--shadow-ink);
+}
+@media (hover: hover) and (pointer: fine) {
+  .vol-mute:hover {
+    transform: rotate(-10deg) scale(1.06);
+  }
+}
+
+.sticker-slider {
+  --thumb: 22px;
+  position: relative;
+  flex-shrink: 0;
+  cursor: pointer;
+  touch-action: none;
+  border-radius: 9999px;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.sticker-slider[data-orientation="horizontal"] {
+  height: 28px;
+}
+.sticker-slider[data-orientation="vertical"] {
+  width: 28px;
+}
+.sticker-slider-track {
+  position: absolute;
+  overflow: hidden;
+  border: 2px solid var(--ink);
+  border-radius: 9999px;
+  background: var(--paper);
+}
+[data-orientation="horizontal"] > .sticker-slider-track {
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 12px;
+  transform: translateY(-50%);
+}
+[data-orientation="vertical"] > .sticker-slider-track {
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 12px;
+  transform: translateX(-50%);
+}
+.sticker-slider-fill {
+  position: absolute;
+  inset: 0;
+  background: var(--edge);
+}
+[data-orientation="horizontal"] .sticker-slider-fill {
+  transform-origin: left center;
+  transform: scaleX(var(--v));
+}
+[data-orientation="vertical"] .sticker-slider-fill {
+  transform-origin: center bottom;
+  transform: scaleY(var(--v));
+}
+.sticker-slider-thumb {
+  position: absolute;
+  width: var(--thumb);
+  height: var(--thumb);
+  border-radius: 9999px;
+  border: 2px solid var(--shadow-ink);
+  background: var(--ink);
+  box-shadow: 2px 2px 0 var(--shadow-ink);
+  transition: scale 140ms cubic-bezier(0.2, 0.8, 0.2, 1), rotate 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+[data-orientation="horizontal"] > .sticker-slider-thumb {
+  top: 50%;
+  left: calc(var(--v) * (100% - var(--thumb)));
+  translate: 0 -50%;
+}
+[data-orientation="vertical"] > .sticker-slider-thumb {
+  left: 50%;
+  bottom: calc(var(--v) * (100% - var(--thumb)));
+  translate: -50% 0;
+}
+.sticker-slider[data-dragging] > .sticker-slider-thumb {
+  scale: 1.2;
+  rotate: -10deg;
+  background: var(--glow);
+}
+@media (hover: hover) and (pointer: fine) {
+  .sticker-slider:hover > .sticker-slider-thumb {
+    scale: 1.1;
+  }
+}
+.sticker-slider:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 4px;
+}
+
+/* Emoji reactions: a pill under the card, a vertical sticker strip in the rail */
+.react-strip {
+  background: var(--surface);
+  border: 2px solid var(--ink);
+  box-shadow: 3px 3px 0 var(--shadow-ink);
+}
+.react-strip button:focus-visible {
+  outline-offset: -2px;
+}
+/* "Tap for sound" as a tall sticker in the side rail */
+.btn-primary.tap-sound.tap-sound-rail {
+  flex-direction: column;
+  width: 64px;
+  min-height: 0;
+  padding: 12px 6px 10px;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 1.05;
+  text-align: center;
+  transform: rotate(-3deg);
+}

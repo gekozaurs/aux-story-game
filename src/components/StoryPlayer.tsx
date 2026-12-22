@@ -6,7 +6,7 @@ import { Volume2 } from "lucide-react";
 import StoryCard, { type StoryEditor } from "./StoryCard";
 import YouTubeSnippet, { type SnippetHandle } from "./YouTubeSnippet";
 import PreviewSnippet from "./PreviewSnippet";
-import VolumeControl from "./VolumeControl";
+import VolumeControl, { useSideRail } from "./VolumeControl";
 import TiltCard from "./game/TiltCard";
 import { useVolume } from "@/lib/volume";
 import { isAudioUnlocked, markAudioUnlocked, registerAudioPlayer } from "@/hooks/useAudioUnlock";
@@ -71,6 +71,12 @@ interface Props {
    * edited in place (Submission screen).
    */
   transitionKey?: string;
+  /**
+   * Extra controls for the story's rail (e.g. the emoji reactions). The rail
+   * sits beside the card on wide screens (always in view, even on short
+   * monitors) and stacks under it on phones / portrait tablets.
+   */
+  rail?: React.ReactNode;
 }
 
 /** StoryCard + the hidden audio (YouTube or 30s preview), wired together */
@@ -88,10 +94,14 @@ function StoryPlayer({
   overlay,
   autoPlay = false,
   transitionKey,
+  rail,
 }: Props) {
+  const side = useSideRail();
   const isPreview = track?.source === "preview";
-  const audioId = track ? (isPreview ? track.previewUrl ?? "" : track.videoId) : "";
-  const trackKey = track ? `${isPreview ? "p" : "y"}:${audioId}:${startSec}` : "";
+  /** Picked, still resolving, but the catalog has a 30s preview: play it meanwhile */
+  const interimUrl = track && !isPreview && !track.videoId && track.previewUrl ? track.previewUrl : null;
+  const audioId = track ? (isPreview ? track.previewUrl ?? "" : track.videoId || interimUrl || "") : "";
+  const trackKey = track ? `${isPreview ? "p" : interimUrl ? "i" : "y"}:${audioId}:${interimUrl ? 0 : startSec}` : "";
   const key = `${transitionKey ?? ""}|${trackKey}`;
   const [prevKey, setPrevKey] = useState(key);
   const [prevTrackKey, setPrevTrackKey] = useState(trackKey);
@@ -103,8 +113,22 @@ function StoryPlayer({
   const [elapsed, setElapsed] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [restart, setRestart] = useState(0);
-  /** What the YouTube player is really doing (vs. `playing` = what we asked for) */
-  const [audible, setAudible] = useState(false);
+  /** What each player is really doing (vs. `playing` = what we asked for) */
+  const [ytAudible, setYtAudible] = useState(false);
+  const [pvAudible, setPvAudible] = useState(false);
+  /**
+   * Resolve landed while the interim preview was audible: keep the preview
+   * going until YouTube really makes sound (no gap on iPad, where YouTube may
+   * still need one tap). Holds the preview URL being bridged.
+   */
+  const [bridge, setBridge] = useState<string | null>(null);
+  const [prevInterim, setPrevInterim] = useState<{ url: string | null; audible: boolean }>({
+    url: interimUrl,
+    audible: false,
+  });
+  if (prevInterim.url !== interimUrl || (interimUrl && prevInterim.audible !== pvAudible)) {
+    setPrevInterim({ url: interimUrl, audible: Boolean(interimUrl) && pvAudible });
+  }
 
   // New story, track or start time: reset (and autoplay if allowed / asked for)
   if (prevKey !== key) {
@@ -114,26 +138,35 @@ function StoryPlayer({
     setError(null);
     setUserPaused(false);
     setBlocked(false);
-    setPlaying(Boolean(track) && (isAudioUnlocked() || autoPlay));
-    setAudible(false);
+    // The resolve swapped the interim preview for the full song: bridge it
+    const bridging =
+      Boolean(track?.videoId) && !isPreview && prevInterim.audible && prevInterim.url === (track?.previewUrl ?? null);
+    setBridge(bridging ? prevInterim.url : null);
+    setPlaying(Boolean(track) && (isAudioUnlocked() || autoPlay || bridging));
+    setYtAudible(false);
+    if (!bridging) setPvAudible(false);
     // Same song as the previous story: the player won't reload, so seek back
     if (track && prevTrackKey === trackKey) setRestart((n) => n + 1);
   }
 
+  /** Which element carries the track itself (the bridge is only a stand-in) */
+  const onPreviewEl = isPreview || Boolean(interimUrl);
+  const audible = onPreviewEl ? pvAudible : ytAudible || Boolean(bridge && pvAudible);
   // The sticker spins / bounces only while sound is really coming out
-  const stickerLive = playing && audible && !muted && volume > 0;
+  const stickerLive = (playing || Boolean(bridge)) && audible && !muted && volume > 0;
 
   // A picked song can be waiting on /api/music/resolve: nothing to play yet
   const hasTrack = Boolean(track) && Boolean(audioId);
-  const showTap = hasTrack && !playing && !userPaused && !error;
+  // While the bridge is audible, the rail's "Tap for the full song" asks instead
+  const showTap = hasTrack && !playing && !userPaused && !error && !bridge;
 
   // Both players stay mounted (the YouTube iframe is slow to rebuild); only
   // the one matching the track's source gets a source and is kicked.
   const ytSnippet = useRef<SnippetHandle>(null);
   const previewSnippet = useRef<SnippetHandle>(null);
-  const previewRef = useRef(isPreview);
+  const previewRef = useRef(onPreviewEl);
   useEffect(() => {
-    previewRef.current = isPreview;
+    previewRef.current = onPreviewEl;
   });
   const snippet = useRef<SnippetHandle>({
     kick: () => (previewRef.current ? previewSnippet : ytSnippet).current?.kick() ?? false,
@@ -180,19 +213,34 @@ function StoryPlayer({
     setError("This track can't be played here. Try another one!");
   }, []);
   // Latest state for callbacks that run outside React (gesture listener, YT events)
-  const want = useRef({ hasTrack, playing, blocked, userPaused, error });
+  const want = useRef({ hasTrack, playing, blocked, userPaused, error, onPreviewEl });
   useEffect(() => {
-    want.current = { hasTrack, playing, blocked, userPaused, error };
+    want.current = { hasTrack, playing, blocked, userPaused, error, onPreviewEl };
   });
 
-  const onAudible = useCallback((on: boolean) => {
-    setAudible(on);
-    if (!on) return;
+  /** Sound really started on the element that carries the track */
+  const started = useCallback(() => {
     setBlocked(false);
     // Sound started from a page-wide tap (see below): catch the UI up, unless
     // the person has paused in the meantime
     if (!want.current.userPaused) setPlaying(true);
   }, []);
+  const onYtAudible = useCallback(
+    (on: boolean) => {
+      setYtAudible(on);
+      if (!on) return;
+      setBridge(null); // the full song is playing: drop the stand-in
+      started();
+    },
+    [started]
+  );
+  const onPvAudible = useCallback(
+    (on: boolean) => {
+      setPvAudible(on);
+      if (on && want.current.onPreviewEl) started();
+    },
+    [started]
+  );
 
   // Any tap anywhere on the page starts a player that is waiting for one
   // (blocked, or asked to play but not audible yet) inside that very gesture.
@@ -239,41 +287,58 @@ function StoryPlayer({
 
   return (
     <>
-      {/* Editing gets a gentler tilt; it flattens the instant a gesture starts */}
-      <TiltCard max={editor ? 3 : 5} className="mx-auto w-fit">
-        {transitionKey === undefined ? (
-          card
-        ) : (
-          // Story swap: the old card slides/tilts out while the new one deals in
-          // (transform + opacity only). One YouTube player is kept throughout.
-          <AnimatePresence mode="popLayout" initial={false}>
-            <motion.div
-              key={transitionKey}
-              initial={{ opacity: 0, x: 70, rotate: 5, scale: 0.94 }}
-              animate={{ opacity: 1, x: 0, rotate: 0, scale: 1 }}
-              exit={{ opacity: 0, x: -70, rotate: -5, scale: 0.94 }}
-              transition={{ type: "spring", bounce: 0.22, duration: 0.55 }}
-            >
-              {card}
-            </motion.div>
-          </AnimatePresence>
-        )}
-      </TiltCard>
-      {/* Space is always reserved so picking a song doesn't shift the layout.
-          If the browser blocked the sound, a big one-tap button takes the
-          volume pill's place; its onClick starts the player synchronously. */}
-      <div
-        className={`mt-2.5 flex min-h-11 w-full items-center justify-center ${track ? "" : "invisible"}`}
-        aria-hidden={!track}
-      >
-        {blocked && track && !error ? (
-          <button type="button" onClick={tap} data-nopress data-audio-tap className="btn-primary tap-sound">
-            <Volume2 size={22} strokeWidth={2.6} aria-hidden />
-            Tap for sound
-          </button>
-        ) : (
-          <VolumeControl />
-        )}
+      <div className="flex w-full flex-col items-center lg:flex-row lg:items-start lg:justify-center lg:gap-4">
+        {/* Editing gets a gentler tilt; it flattens the instant a gesture starts */}
+        <TiltCard max={editor ? 3 : 5} className="mx-auto w-fit lg:mx-0">
+          {transitionKey === undefined ? (
+            card
+          ) : (
+            // Story swap: the old card slides/tilts out while the new one deals in
+            // (transform + opacity only). One YouTube player is kept throughout.
+            <AnimatePresence mode="popLayout" initial={false}>
+              <motion.div
+                key={transitionKey}
+                initial={{ opacity: 0, x: 70, rotate: 5, scale: 0.94 }}
+                animate={{ opacity: 1, x: 0, rotate: 0, scale: 1 }}
+                exit={{ opacity: 0, x: -70, rotate: -5, scale: 0.94 }}
+                transition={{ type: "spring", bounce: 0.22, duration: 0.55 }}
+              >
+                {card}
+              </motion.div>
+            </AnimatePresence>
+          )}
+        </TiltCard>
+
+        {/* Rail: beside the card (lg+, sticky so it never scrolls away), under it otherwise */}
+        <div
+          className="mt-2.5 flex w-full flex-col items-center gap-2.5 lg:sticky lg:top-[4.75rem] lg:mt-1 lg:w-auto lg:gap-3"
+          aria-label="Story controls"
+          role="group"
+        >
+          {/* Space is always reserved so picking a song doesn't shift the layout.
+              If the browser blocked the sound, a big one-tap button takes the
+              volume control's place; its onClick starts the player synchronously. */}
+          <div
+            className={`flex min-h-11 w-full items-center justify-center lg:w-auto ${track ? "" : "invisible"}`}
+            aria-hidden={!track}
+          >
+            {blocked && track && !error ? (
+              <button
+                type="button"
+                onClick={tap}
+                data-nopress
+                data-audio-tap
+                className={`btn-primary tap-sound ${side ? "tap-sound-rail" : ""}`}
+              >
+                <Volume2 size={22} strokeWidth={2.6} aria-hidden />
+                {bridge ? "Tap for the full song" : "Tap for sound"}
+              </button>
+            ) : (
+              <VolumeControl orientation={side ? "vertical" : "horizontal"} />
+            )}
+          </div>
+          {rail}
+        </div>
       </div>
       <YouTubeSnippet
         ref={ytSnippet}
@@ -281,28 +346,31 @@ function StoryPlayer({
         altVideoIds={track?.alts}
         startSec={startSec}
         snippetSec={snippetSec}
-        playing={playing && !isPreview}
+        playing={playing && !onPreviewEl}
         muted={muted}
         volume={volume}
         restartToken={restart}
         onElapsed={setElapsed}
         onBlocked={onBlocked}
         onError={onError}
-        onAudible={onAudible}
+        onAudible={onYtAudible}
       />
+      {/* The 30s preview: the track itself (source "preview"), the stand-in
+          while a pick resolves (from 0: it's its own clip), or the bridge
+          until YouTube is audible (keeps going even if YouTube is blocked) */}
       <PreviewSnippet
         ref={previewSnippet}
-        url={isPreview ? track?.previewUrl ?? null : null}
-        startSec={startSec}
+        url={isPreview ? track?.previewUrl ?? null : interimUrl ?? bridge}
+        startSec={isPreview ? startSec : 0}
         snippetSec={snippetSec}
-        playing={playing && isPreview}
+        playing={onPreviewEl ? playing : Boolean(bridge) && !userPaused}
         muted={muted}
         volume={volume}
         restartToken={restart}
-        onElapsed={setElapsed}
-        onBlocked={onBlocked}
-        onError={onError}
-        onAudible={onAudible}
+        onElapsed={bridge ? undefined : setElapsed}
+        onBlocked={bridge ? undefined : onBlocked}
+        onError={bridge ? undefined : onError}
+        onAudible={onPvAudible}
       />
     </>
   );

@@ -43,6 +43,11 @@ const STEPS: { key: Step; label: string; icon: typeof Music2 }[] = [
 
 /** Lock-in waits this long for the YouTube match, then settles for the 30s preview */
 const RESOLVE_WAIT_MS = 6000;
+/** The server gives up on YouTube at ~6s; past this the request itself is stuck */
+const RESOLVE_TIMEOUT_MS = 9000;
+/** Wake the ytmusic function at most this often (it stays warm for minutes) */
+const WARM_EVERY_MS = 4 * 60_000;
+let lastWarm = 0;
 const PREVIEW_SEC = 30;
 
 /** Has something to play: a YouTube id, or (source "preview") a preview clip */
@@ -60,8 +65,13 @@ async function resolveTrack(t: TrackResult, signal: AbortSignal): Promise<TrackR
   const qs = new URLSearchParams({ artist: t.artist, title: t.title });
   if (t.durationSec > 0) qs.set("dur", String(t.durationSec));
   if (t.itunesId) qs.set("itunesId", String(t.itunesId));
+  // Our own deadline (AbortSignal.any / .timeout are missing on older iPadOS)
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), RESOLVE_TIMEOUT_MS);
+  const stop = () => ctrl.abort();
+  signal.addEventListener("abort", stop, { once: true });
   try {
-    const r = await fetch(`/api/music/resolve?${qs}`, { signal });
+    const r = await fetch(`/api/music/resolve?${qs}`, { signal: ctrl.signal });
     if (!r.ok) return null;
     const j = (await r.json()) as ResolveResult;
     const itunesId = t.itunesId ?? j.itunesId;
@@ -88,7 +98,10 @@ async function resolveTrack(t: TrackResult, signal: AbortSignal): Promise<TrackR
     }
     return null;
   } catch {
-    return null; // aborted or offline
+    return null; // aborted, timed out or offline
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", stop);
   }
 }
 
@@ -151,6 +164,15 @@ export default function SubmissionPhase({ room, me, players, submissions, isHost
   /** The picked song's /api/music/resolve call; `done` settles to the playable track (or null) */
   const resolving = useRef<{ id: string; ctrl: AbortController; done: Promise<TrackResult | null> } | null>(null);
   useEffect(() => () => resolving.current?.ctrl.abort(), []);
+  /** trackId of a pick that has nothing playable at all (no match, no preview) */
+  const [failedId, setFailedId] = useState<string | null>(null);
+
+  // A round started: wake the ytmusic function now so the first pick is warm
+  useEffect(() => {
+    if (Date.now() - lastWarm < WARM_EVERY_MS) return;
+    lastWarm = Date.now();
+    void fetch("/api/music/resolve?warm=1", { keepalive: true }).catch(() => {});
+  }, []);
 
   const pick = (t: TrackResult) => {
     resolving.current?.ctrl.abort();
@@ -161,17 +183,24 @@ export default function SubmissionPhase({ room, me, players, submissions, isHost
     setStartSec(s);
     setPreviewStart(s);
     setSearchOpen(false);
+    setFailedId(null);
     setStep("cut"); // next step: choose the part of the song
     if (isPlayable(t)) return; // demo track: already has a YouTube id
 
     const id = trackId(t);
     const ctrl = new AbortController();
-    const done = resolveTrack(t, ctrl.signal).then((r) => {
-      if (r && !ctrl.signal.aborted && resolving.current?.id === id) {
-        setSelected((cur) => (cur && trackId(cur) === id ? r : cur));
-        setStartSec((v) => clampStart(v, r.durationSec, snippet));
-        setPreviewStart((v) => clampStart(v, r.durationSec, snippet));
+    const done = resolveTrack(t, ctrl.signal).then((resolved) => {
+      if (ctrl.signal.aborted || resolving.current?.id !== id) return resolved;
+      // Nothing from the server (no match, timeout, offline): settle on the
+      // catalog's own 30s preview, so "Finding the full song…" always ends
+      const r = resolved ?? asPreview(t);
+      if (!r) {
+        setFailedId(id);
+        return null;
       }
+      setSelected((cur) => (cur && trackId(cur) === id ? r : cur));
+      setStartSec((v) => clampStart(v, r.durationSec, snippet));
+      setPreviewStart((v) => clampStart(v, r.durationSec, snippet));
       return r;
     });
     resolving.current = { id, ctrl, done };
@@ -321,14 +350,16 @@ export default function SubmissionPhase({ room, me, players, submissions, isHost
             artist: selected.artist,
             thumbnail: selected.thumbnail,
             source: selected.source,
-            previewUrl: selected.source === "preview" ? selected.previewUrl : null,
+            // Still resolving: StoryPlayer plays this catalog preview meanwhile
+            previewUrl: selected.previewUrl ?? null,
             alts: selected.altVideoIds,
             itunesId: selected.itunesId,
           }
         : null,
     [mine, selected]
   );
-  const finding = Boolean(selected && !isPlayable(selected));
+  const failed = Boolean(selected && failedId === trackId(selected));
+  const finding = Boolean(selected && !isPlayable(selected) && !failed);
 
   const stickerMoved = look.x !== null || look.y !== null || look.scale !== 1 || look.rotation !== 0;
   const stickerOn = look.sticker !== "none";
@@ -532,8 +563,13 @@ export default function SubmissionPhase({ room, me, players, submissions, isHost
                           }}
                         />
                         {finding ? (
-                          <p className="flex items-center gap-1.5 text-xs text-white/55">
-                            <Loader2 size={12} className="animate-spin" aria-hidden /> Finding the full song…
+                          <p className="flex items-center gap-1.5 text-xs text-white/55" role="status">
+                            <Loader2 size={12} className="animate-spin" aria-hidden />
+                            {selected.previewUrl ? "Playing the preview · finding the full song…" : "Finding the full song…"}
+                          </p>
+                        ) : failed ? (
+                          <p className="text-xs text-red-300" role="status">
+                            Couldn&apos;t find a playable version of this one. Try another song!
                           </p>
                         ) : (
                           selected.source === "preview" && (

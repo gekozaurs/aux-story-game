@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import {
   getCachedResolution,
   isYouTubeQuotaExhausted,
@@ -8,39 +8,83 @@ import {
 } from "@/lib/music/cache";
 import { lookupITunes, searchITunes, type ITunesTrack } from "@/lib/music/itunes";
 import { cacheKey, norm, primaryArtist, cleanTitle, type TargetTrack } from "@/lib/music/match";
+import { TierTimings, withTimeout, type TierOutcome } from "@/lib/music/timing";
 import { resolveWithYouTubeApi, verifyVideos, youtubeApiKey, YouTubeQuotaError } from "@/lib/music/youtube";
-import { resolveWithYtMusic, ytMusicEnabled } from "@/lib/music/ytmusic";
+import { resolveWithYtMusic, warmYtMusic, ytMusicEnabled } from "@/lib/music/ytmusic";
 import { resolveWithYtSearch, ytSearchEnabled } from "@/lib/music/ytSearch";
 import type { ResolveResult } from "@/types/game";
 
 /**
  * GET /api/music/resolve?artist=...&title=...&dur=...&itunesId=...
+ * GET /api/music/resolve?warm=1   (wakes the ytmusic function; sent when a round starts)
  *
- * Turns a catalog track into something playable, cheapest source first:
- *   1. Supabase music_resolutions cache        (0 external calls)
- *   2. ytmusicapi (api/ytmusic.py)             (+1 videos.list check if quota allows)
- *   3. YouTube Data API search + videos        (101 units; skipped while quota flag is set)
- *   4. yt-search scrape                        (no quota)
- *   5. iTunes 30s preview, labeled as such
- * YouTube hits (2–4) are cached with up to 4 alternates.
+ * Turns a catalog track into something playable, as fast as possible:
+ *
+ *   0. in-memory memo + in-flight dedupe   (same song picked twice on a warm instance)
+ *   1. Supabase music_resolutions cache    (if it isn't back in CACHE_HEAD_START_MS, the race starts anyway)
+ *   2. A hedged race of the YouTube tiers, first good hit wins, losers are aborted:
+ *        t=0              ytmusic (free)
+ *        ytmusic misses → yt-search (free) + YouTube Data API (101 units, same as the old waterfall)
+ *        t=HEDGE_MS       yt-search joins if ytmusic is still thinking (free)
+ *        t=API_HEDGE_MS   YouTube Data API joins if nothing has landed yet
+ *        t=RACE_BUDGET_MS give up on YouTube
+ *   3. iTunes 30s preview (looked up in parallel from HEDGE_MS, so it's ready on fallthrough)
+ *
+ * Every response carries `X-Resolver` (which tier answered) and `Server-Timing`
+ * (per-tier duration + outcome), and logs one line with the same numbers.
  */
 
-export const maxDuration = 30;
+export const maxDuration = 15;
 
 const MAX_ALTS = 4;
+const CACHE_TIMEOUT_MS = 1500;
+const CACHE_HEAD_START_MS = 350;
+const QUOTA_FLAG_TIMEOUT_MS = 800;
+const VERIFY_TIMEOUT_MS = 1500;
+const HEDGE_MS = 1500;
+const API_HEDGE_MS = 3000;
+const RACE_BUDGET_MS = 6000;
+const PREVIEW_TIMEOUT_MS = 3000;
+
 const thumb = (id: string) => `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
 
 type Hit = { videoId: string; alts: string[]; resolver: Resolver };
-
-function json(body: ResolveResult | { source: null; error: string }, status = 200, cache = "no-store") {
-  return NextResponse.json(body, { status, headers: { "Cache-Control": cache } });
+type Body = ResolveResult | { source: null; error: string };
+interface Outcome {
+  body: Body;
+  status: number;
+  resolver: string;
+  cache: string;
 }
 
-async function quotaAvailable(): Promise<string | null> {
-  const key = youtubeApiKey();
-  if (!key) return null;
-  return (await isYouTubeQuotaExhausted()) ? null : key;
+/* ------------------------------- memo layer ------------------------------- */
+// Per warm instance: the same song picked by two players (or re-picked) skips
+// every tier, and concurrent identical requests share one resolve.
+const MEMO_MAX = 300;
+const MEMO_HIT_MS = 15 * 60_000;
+const MEMO_MISS_MS = 60_000;
+const memo = new Map<string, { until: number; outcome: Outcome }>();
+const inflight = new Map<string, Promise<Outcome>>();
+
+function memoGet(key: string): Outcome | null {
+  const m = memo.get(key);
+  if (!m) return null;
+  if (Date.now() > m.until) {
+    memo.delete(key);
+    return null;
+  }
+  memo.delete(key); // LRU: re-insert as newest
+  memo.set(key, m);
+  return m.outcome;
 }
+
+function memoSet(key: string, outcome: Outcome) {
+  if (outcome.status >= 500) return;
+  memo.set(key, { until: Date.now() + (outcome.body.source === "youtube" ? MEMO_HIT_MS : MEMO_MISS_MS), outcome });
+  while (memo.size > MEMO_MAX) memo.delete(memo.keys().next().value as string);
+}
+
+/* --------------------------------- tiers ---------------------------------- */
 
 async function onQuotaError(e: unknown, where: string) {
   if (e instanceof YouTubeQuotaError) {
@@ -50,92 +94,332 @@ async function onQuotaError(e: unknown, where: string) {
   return false;
 }
 
-/** Tier 2: YouTube Music via the Python function, verified with videos.list when quota allows */
-async function tryYtMusic(target: TargetTrack): Promise<Hit | null> {
-  if (!ytMusicEnabled()) return null;
-  const r = await resolveWithYtMusic(target);
-  if (!r) return null;
-  const ids = [r.videoId, ...r.candidates.map((c) => c.videoId)].filter(
-    (id, i, a) => a.indexOf(id) === i
+const sleep = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((res) => {
+    const id = setTimeout(res, ms);
+    signal.addEventListener("abort", () => (clearTimeout(id), res()), { once: true });
+  });
+
+/**
+ * The YouTube tiers as a hedged race (see the header comment). Resolves with
+ * the first hit, or null when every tier missed or the budget ran out.
+ */
+function raceYouTube(target: TargetTrack, t: TierTimings, outer: AbortSignal, onSlow: () => void): Promise<Hit | null> {
+  const ctrl = new AbortController();
+  const signal = AbortSignal.any([ctrl.signal, outer]);
+  const apiKey = youtubeApiKey();
+
+  // Quota flag (DB, memoized 60s) in parallel with ytmusic; a slow read counts as "quota available"
+  const quotaKey: Promise<string | null> = apiKey
+    ? t
+        .time(
+          "quota",
+          () => withTimeout(isYouTubeQuotaExhausted(), QUOTA_FLAG_TIMEOUT_MS, "quota flag"),
+          (spent) => (spent ? "hit" : "miss")
+        )
+        .then((spent) => (spent ? null : apiKey))
+        .catch(() => apiKey)
+    : Promise.resolve(null);
+
+  return new Promise<Hit | null>((resolve) => {
+    let settled = false;
+    let running = 0;
+    const started = new Set<string>();
+    const timers: ReturnType<typeof setTimeout>[] = [];
+
+    const finish = (hit: Hit | null) => {
+      if (settled) return;
+      settled = true;
+      timers.forEach(clearTimeout);
+      ctrl.abort();
+      resolve(hit);
+    };
+    outer.addEventListener("abort", () => finish(null), { once: true });
+
+    /** Every launchable tier has run and missed */
+    const exhausted = () =>
+      running === 0 &&
+      (started.has("youtube_api") || !apiKey) &&
+      (started.has("yt_search") || !ytSearchEnabled()) &&
+      (started.has("ytmusic") || !ytMusicEnabled());
+
+    const launch = (name: Resolver, run: () => Promise<Hit | null>) => {
+      if (settled || started.has(name)) return;
+      started.add(name);
+      running++;
+      t.time(name, run, (h) => (h ? "hit" : "miss"))
+        .catch(() => null) // already recorded (timeout / error / aborted)
+        .then((hit) => {
+          running--;
+          if (hit) return finish(hit);
+          if (name === "ytmusic") fallBack();
+          if (exhausted()) finish(null);
+        });
+    };
+
+    const startYtSearch = () => {
+      if (!ytSearchEnabled()) return;
+      launch("yt_search", async () => {
+        const ranked = await resolveWithYtSearch(target);
+        if (!ranked.length) return null;
+        return {
+          videoId: ranked[0].videoId,
+          alts: ranked.slice(1, 1 + MAX_ALTS).map((v) => v.videoId),
+          resolver: "yt_search",
+        };
+      });
+    };
+
+    const startApi = () => {
+      if (!apiKey || settled || started.has("youtube_api")) return;
+      // Claim the slot now so exhausted() waits for it while the quota flag loads
+      started.add("youtube_api");
+      running++;
+      void quotaKey.then((key) => {
+        running--;
+        started.delete("youtube_api");
+        if (!key) {
+          started.add("youtube_api");
+          t.skip("youtube_api", "quota spent");
+          if (exhausted()) finish(null);
+          return;
+        }
+        launch("youtube_api", async () => {
+          try {
+            const ranked = await resolveWithYouTubeApi(target, key, signal);
+            if (!ranked.length) return null;
+            return {
+              videoId: ranked[0].videoId,
+              alts: ranked.slice(1, 1 + MAX_ALTS).map((v) => v.videoId),
+              resolver: "youtube_api",
+            };
+          } catch (e) {
+            await onQuotaError(e, "search");
+            throw e;
+          }
+        });
+      });
+    };
+
+    /** ytmusic is out (missed, failed, or disabled): everything else, now */
+    const fallBack = () => {
+      onSlow();
+      startYtSearch();
+      startApi();
+    };
+
+    if (ytMusicEnabled()) {
+      launch("ytmusic", async () => {
+        const r = await resolveWithYtMusic(target, signal);
+        if (!r) return null;
+        const ids = [r.videoId, ...r.candidates.map((c) => c.videoId)].filter((id, i, a) => a.indexOf(id) === i);
+        // Verify embeddability (1 unit) when quota allows, but never wait long for it
+        const key = await quotaKey;
+        if (key) {
+          try {
+            const ok = new Set(
+              (
+                await t.time("verify", () => withTimeout(verifyVideos(ids, key, signal), VERIFY_TIMEOUT_MS, "verify"))
+              ).map((v) => v.videoId)
+            );
+            const playable = ids.filter((id) => ok.has(id));
+            if (!playable.length) return null; // none embeddable: let the other tiers look
+            return { videoId: playable[0], alts: playable.slice(1, 1 + MAX_ALTS), resolver: "ytmusic" };
+          } catch (e) {
+            await onQuotaError(e, "ytmusic-verify");
+            // slow / failed verify: accept ytmusic's pick unverified (the player tries the alts)
+          }
+        }
+        return { videoId: ids[0], alts: ids.slice(1, 1 + MAX_ALTS), resolver: "ytmusic" };
+      });
+      timers.push(
+        setTimeout(() => {
+          onSlow();
+          startYtSearch();
+        }, HEDGE_MS),
+        setTimeout(startApi, API_HEDGE_MS)
+      );
+    } else {
+      t.skip("ytmusic", "disabled / no endpoint");
+      fallBack();
+    }
+    if (!apiKey) t.skip("youtube_api", "no key");
+    if (!ytSearchEnabled()) t.skip("yt_search", "disabled");
+
+    timers.push(setTimeout(() => finish(null), RACE_BUDGET_MS));
+    if (exhausted()) finish(null);
+  });
+}
+
+/** Tier 3: the iTunes track (by id, else by search) for its 30s preview */
+async function findPreview(target: TargetTrack, itunesId: number | null): Promise<ITunesTrack | null> {
+  if (itunesId) {
+    const t = await lookupITunes(itunesId);
+    if (t?.previewUrl) return t;
+  }
+  const pa = primaryArtist(target.artist);
+  const want = norm(cleanTitle(target.title));
+  const hits = await searchITunes(`${target.artist} ${target.title}`, { limit: 10 });
+  return (
+    hits.find(
+      (t) => t.previewUrl && norm(t.artist).includes(pa) && norm(cleanTitle(t.title)).includes(want)
+    ) ?? null
   );
-
-  const key = await quotaAvailable();
-  if (key) {
-    try {
-      const ok = new Set((await verifyVideos(ids, key)).map((v) => v.videoId));
-      const playable = ids.filter((id) => ok.has(id));
-      if (!playable.length) return null; // none embeddable: let the next tier look
-      return { videoId: playable[0], alts: playable.slice(1, 1 + MAX_ALTS), resolver: "ytmusic" };
-    } catch (e) {
-      if (!(await onQuotaError(e, "ytmusic-verify"))) console.warn("[music/resolve] verify failed:", e);
-      // fall through: accept ytmusic's pick unverified
-    }
-  }
-  return { videoId: ids[0], alts: ids.slice(1, 1 + MAX_ALTS), resolver: "ytmusic" };
 }
 
-/** Tier 3: official YouTube Data API */
-async function tryYouTubeApi(target: TargetTrack): Promise<Hit | null> {
-  const key = await quotaAvailable();
-  if (!key) return null;
-  try {
-    const ranked = await resolveWithYouTubeApi(target, key);
-    if (!ranked.length) return null;
-    return {
-      videoId: ranked[0].videoId,
-      alts: ranked.slice(1, 1 + MAX_ALTS).map((v) => v.videoId),
-      resolver: "youtube_api",
-    };
-  } catch (e) {
-    if (!(await onQuotaError(e, "search"))) console.warn("[music/resolve] YouTube API failed:", e);
-    return null;
-  }
+/* --------------------------------- handler -------------------------------- */
+
+function respond(o: Outcome, t: TierTimings) {
+  return NextResponse.json(o.body, {
+    status: o.status,
+    headers: {
+      "Cache-Control": o.cache,
+      "X-Resolver": o.resolver,
+      "Server-Timing": t.header(),
+    },
+  });
 }
 
-/** Tier 4: yt-search scrape */
-async function tryYtSearch(target: TargetTrack): Promise<Hit | null> {
-  if (!ytSearchEnabled()) return null;
-  try {
-    const ranked = await resolveWithYtSearch(target);
-    if (!ranked.length) return null;
-    return {
-      videoId: ranked[0].videoId,
-      alts: ranked.slice(1, 1 + MAX_ALTS).map((v) => v.videoId),
-      resolver: "yt_search",
-    };
-  } catch (e) {
-    console.warn("[music/resolve] yt-search failed:", e);
-    return null;
-  }
+function fromCache(
+  c: NonNullable<Awaited<ReturnType<typeof getCachedResolution>>>,
+  target: TargetTrack,
+  itunesId: number | null
+): Outcome {
+  return {
+    status: 200,
+    resolver: "cache",
+    cache: "public, s-maxage=3600",
+    body: {
+      source: "youtube",
+      videoId: c.video_id,
+      altVideoIds: c.alt_video_ids ?? [],
+      resolver: "cache",
+      title: target.title,
+      artist: target.artist,
+      durationSec: target.durationSec || c.duration_sec || 0,
+      thumbnail: thumb(c.video_id),
+      itunesId: itunesId ?? c.itunes_id,
+    },
+  };
 }
 
-/** Tier 5: find the iTunes track (by id, else by search) for its 30s preview */
-async function findPreview(target: TargetTrack, itunesId: number | null, known: ITunesTrack | null) {
-  if (known?.previewUrl) return known;
-  try {
-    if (itunesId) {
-      const t = await lookupITunes(itunesId);
-      if (t?.previewUrl) return t;
-    }
-    const pa = primaryArtist(target.artist);
-    const want = norm(cleanTitle(target.title));
-    const hits = await searchITunes(`${target.artist} ${target.title}`, { limit: 10 });
-    return (
-      hits.find(
-        (t) =>
-          t.previewUrl &&
-          norm(t.artist).includes(pa) &&
-          norm(cleanTitle(t.title)).includes(want)
-      ) ?? null
+async function resolve(
+  target: TargetTrack,
+  key: string,
+  itunesId: number | null,
+  catalog: ITunesTrack | null,
+  t: TierTimings
+): Promise<Outcome> {
+  const race = new AbortController();
+  const signal = race.signal;
+
+  // The preview is cheap: look it up early so a YouTube miss falls through instantly
+  let previewP: Promise<ITunesTrack | null> | null = null;
+  const startPreview = (): Promise<ITunesTrack | null> =>
+    (previewP ??= catalog?.previewUrl
+      ? Promise.resolve(catalog)
+      : t
+          .time("itunes", () => withTimeout(findPreview(target, itunesId), PREVIEW_TIMEOUT_MS, "itunes"))
+          .catch(() => null));
+
+  // 1. Cache, with a short head start before the race begins in parallel
+  const cacheStart = performance.now();
+  const cacheP = withTimeout(getCachedResolution(key), CACHE_TIMEOUT_MS, "cache")
+    .then((c) => {
+      t.record("cache", performance.now() - cacheStart, c ? "hit" : "miss");
+      return c;
+    })
+    .catch((e) => {
+      t.record("cache", performance.now() - cacheStart, (e as Error).name === "TimeoutError" ? "timeout" : "error");
+      return null;
+    });
+  const early = await Promise.race([cacheP, sleep(CACHE_HEAD_START_MS, signal).then(() => undefined)]);
+  if (early) return fromCache(early, target, itunesId);
+
+  // 2. YouTube race (cache may still answer first)
+  let raceP: Promise<Hit | null> | null = null;
+  const startRace = () => (raceP ??= raceYouTube(target, t, signal, startPreview));
+  if (early === undefined) startRace(); // cache is slow: don't wait on it
+  const cached = await cacheP;
+  if (cached) {
+    race.abort();
+    return fromCache(cached, target, itunesId);
+  }
+  const hit = await startRace();
+
+  if (hit) {
+    // Persist after the response is sent (never blocks the player)
+    after(() =>
+      storeResolution({
+        cache_key: key,
+        artist: target.artist,
+        title: target.title,
+        duration_sec: target.durationSec || null,
+        itunes_id: itunesId,
+        video_id: hit.videoId,
+        alt_video_ids: hit.alts,
+        resolver: hit.resolver,
+      })
     );
-  } catch (e) {
-    console.warn("[music/resolve] iTunes preview lookup failed:", e);
-    return null;
+    return {
+      status: 200,
+      resolver: hit.resolver,
+      cache: "public, s-maxage=3600",
+      body: {
+        source: "youtube",
+        videoId: hit.videoId,
+        altVideoIds: hit.alts,
+        resolver: hit.resolver,
+        title: target.title,
+        artist: target.artist,
+        durationSec: target.durationSec ?? 0,
+        thumbnail: thumb(hit.videoId),
+        itunesId,
+      },
+    };
   }
+
+  // 3. Labeled 30s preview (not cached: the YouTube tiers may recover later)
+  const preview = await startPreview();
+  if (preview?.previewUrl) {
+    return {
+      status: 200,
+      resolver: "itunes",
+      cache: "no-store",
+      body: {
+        source: "preview",
+        previewUrl: preview.previewUrl,
+        label: "30s preview",
+        resolver: "itunes",
+        title: target.title,
+        artist: target.artist,
+        durationSec: 30,
+        thumbnail: preview.artwork,
+        itunesId: preview.itunesId,
+      },
+    };
+  }
+
+  return {
+    status: 404,
+    resolver: "none",
+    cache: "no-store",
+    body: { source: null, error: "Couldn't find a playable version of this song" },
+  };
 }
 
 export async function GET(req: NextRequest) {
+  const t = new TierTimings();
   const p = req.nextUrl.searchParams;
+
+  if (p.get("warm")) {
+    after(async () => {
+      const status = await warmYtMusic();
+      console.info(`[music/resolve] warm ytmusic → ${status ?? "skipped"} in ${t.elapsed()}ms`);
+    });
+    return new NextResponse(null, { status: 204, headers: { "Cache-Control": "no-store", "X-Resolver": "warm" } });
+  }
+
   let artist = (p.get("artist") ?? "").trim().slice(0, 200);
   let title = (p.get("title") ?? "").trim().slice(0, 200);
   let durationSec = Math.max(0, Math.min(3600, Math.round(Number(p.get("dur")) || 0)));
@@ -145,83 +429,50 @@ export async function GET(req: NextRequest) {
   // Only an iTunes id given: fill in the rest from the catalog
   let catalog: ITunesTrack | null = null;
   if ((!artist || !title) && itunesId) {
-    catalog = await lookupITunes(itunesId).catch(() => null);
+    catalog = await t
+      .time("catalog", () => lookupITunes(itunesId))
+      .catch(() => null);
     if (catalog) {
       artist ||= catalog.artist;
       title ||= catalog.title;
       durationSec ||= catalog.durationSec;
     }
   }
-  if (!title) return json({ source: null, error: "title (or a valid itunesId) is required" }, 400);
+  if (!title) {
+    const o: Outcome = {
+      status: 400,
+      resolver: "none",
+      cache: "no-store",
+      body: { source: null, error: "title (or a valid itunesId) is required" },
+    };
+    return respond(o, t);
+  }
 
   const target: TargetTrack = { artist, title, durationSec };
   const key = cacheKey(artist, title);
 
-  // 1. Cache
-  const cached = await getCachedResolution(key);
-  if (cached) {
-    return json(
-      {
-        source: "youtube",
-        videoId: cached.video_id,
-        altVideoIds: cached.alt_video_ids ?? [],
-        resolver: "cache",
-        title,
-        artist,
-        durationSec: durationSec || cached.duration_sec || 0,
-        thumbnail: thumb(cached.video_id),
-        itunesId: itunesId ?? cached.itunes_id,
-      },
-      200,
-      "public, s-maxage=3600"
-    );
+  // 0. Memo / shared in-flight resolve
+  const memoed = memoGet(key);
+  if (memoed) {
+    t.record("memo", 0, "hit");
+    t.log(key, memoed.resolver);
+    return respond({ ...memoed, resolver: `memo:${memoed.resolver}` }, t);
+  }
+  const shared = inflight.get(key);
+  let outcome: Outcome;
+  if (shared) {
+    const start = performance.now();
+    outcome = await shared;
+    t.record("inflight", performance.now() - start, "shared" satisfies TierOutcome);
+  } else {
+    // Not tied to req.signal: a player who re-picks mid-resolve still warms the
+    // cache for everyone else, and a shared in-flight resolve never dies with its first caller
+    const run = resolve(target, key, itunesId, catalog, t).finally(() => inflight.delete(key));
+    inflight.set(key, run);
+    outcome = await run;
+    memoSet(key, outcome);
   }
 
-  // 2–4. YouTube tiers, in order
-  const hit = (await tryYtMusic(target)) ?? (await tryYouTubeApi(target)) ?? (await tryYtSearch(target));
-  if (hit) {
-    await storeResolution({
-      cache_key: key,
-      artist,
-      title,
-      duration_sec: durationSec || null,
-      itunes_id: itunesId,
-      video_id: hit.videoId,
-      alt_video_ids: hit.alts,
-      resolver: hit.resolver,
-    });
-    return json(
-      {
-        source: "youtube",
-        videoId: hit.videoId,
-        altVideoIds: hit.alts,
-        resolver: hit.resolver,
-        title,
-        artist,
-        durationSec,
-        thumbnail: thumb(hit.videoId),
-        itunesId,
-      },
-      200,
-      "public, s-maxage=3600"
-    );
-  }
-
-  // 5. Labeled 30s preview (not cached: the YouTube tiers may recover later)
-  const preview = await findPreview(target, itunesId, catalog);
-  if (preview?.previewUrl) {
-    return json({
-      source: "preview",
-      previewUrl: preview.previewUrl,
-      label: "30s preview",
-      resolver: "itunes",
-      title,
-      artist,
-      durationSec: 30,
-      thumbnail: preview.artwork,
-      itunesId: preview.itunesId,
-    });
-  }
-
-  return json({ source: null, error: "Couldn't find a playable version of this song" }, 404);
+  t.log(key, outcome.resolver);
+  return respond(outcome, t);
 }

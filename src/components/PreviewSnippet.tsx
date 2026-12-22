@@ -2,7 +2,33 @@
 
 import { memo, useEffect, useImperativeHandle, useRef } from "react";
 import { getVolume, isCoarsePointer } from "@/lib/volume";
+import { registerAudioPlayer } from "@/hooks/useAudioUnlock";
 import type { SnippetHandle } from "./YouTubeSnippet";
+
+/** 50ms of 8kHz mono 8-bit silence as a WAV data URI (built once, ~0.5 KB) */
+let silentWav: string | null = null;
+function silentClip(): string {
+  if (silentWav) return silentWav;
+  const samples = 400;
+  const b = new Uint8Array(44 + samples);
+  const v = new DataView(b.buffer);
+  const str = (o: number, t: string) => [...t].forEach((c, i) => (b[o + i] = c.charCodeAt(0)));
+  str(0, "RIFF");
+  v.setUint32(4, 36 + samples, true);
+  str(8, "WAVEfmt ");
+  v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true); // PCM
+  v.setUint16(22, 1, true); // mono
+  v.setUint32(24, 8000, true);
+  v.setUint32(28, 8000, true);
+  v.setUint16(32, 1, true);
+  v.setUint16(34, 8, true);
+  str(36, "data");
+  v.setUint32(40, samples, true);
+  b.fill(128, 44); // 8-bit PCM silence is the midpoint
+  silentWav = `data:audio/wav;base64,${btoa(String.fromCharCode(...b))}`;
+  return silentWav;
+}
 
 /** How long after asking to play before "still paused" counts as blocked */
 const BLOCKED_MS = 1500;
@@ -96,20 +122,59 @@ function PreviewSnippet({
     []
   );
 
+  // iOS unlock: the first tap anywhere plays a silent clip on THIS element
+  // (inside the gesture). After that, iOS lets the element start a real clip
+  // programmatically, e.g. the moment a picked song's preview is ready, with
+  // no second tap and no silent stall.
+  const primed = useRef(false);
+  const priming = useRef(false);
+  useEffect(
+    () =>
+      registerAudioPlayer({
+        wants: () => !primed.current && !priming.current && !latest.current.url,
+        kick: () => {
+          const a = audioRef.current;
+          if (!a || latest.current.url) return;
+          priming.current = true;
+          a.muted = false;
+          a.src = silentClip();
+          const done = () => {
+            priming.current = false;
+            // A real clip may have arrived meanwhile: leave it alone
+            if (!latest.current.url) {
+              a.pause();
+              a.removeAttribute("src");
+              a.load();
+            }
+          };
+          a.play().then(
+            () => {
+              primed.current = true;
+              done();
+            },
+            () => done() // not a real gesture: the next tap retries
+          );
+        },
+      }),
+    []
+  );
+
   // Element events
   useEffect(() => {
     const a = audioRef.current;
     if (!a) return;
-    const on = () => latest.current.onAudible?.(true);
-    const off = () => latest.current.onAudible?.(false);
+    // The silent unlock clip is nobody's business
+    const on = () => !priming.current && latest.current.onAudible?.(true);
+    const off = () => !priming.current && latest.current.onAudible?.(false);
     const meta = () => applySeek(a);
     const ended = () => {
+      if (!latest.current.url) return;
       a.currentTime = startOf(a);
       latest.current.onElapsed?.(0);
       tryPlay(a);
     };
     const err = () => {
-      if (latest.current.url) latest.current.onError?.();
+      if (latest.current.url && !priming.current) latest.current.onError?.();
     };
     a.addEventListener("playing", on);
     a.addEventListener("pause", off);

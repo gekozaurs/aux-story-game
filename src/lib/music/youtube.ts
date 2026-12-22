@@ -21,7 +21,8 @@ export interface VerifiedVideo extends VideoCandidate {
   thumbnail: string;
 }
 
-const TIMEOUT_MS = 5000;
+/** Typical call: 150–600ms. A slow one loses the race to yt-search anyway. */
+const TIMEOUT_MS = 3000;
 const API = "https://www.googleapis.com/youtube/v3";
 
 export function youtubeApiKey(): string | null {
@@ -38,11 +39,12 @@ interface ApiError {
   error?: { code?: number; message?: string; errors?: { reason?: string }[] };
 }
 
-async function call<T>(path: string, params: Record<string, string>, key: string): Promise<T> {
+async function call<T>(path: string, params: Record<string, string>, key: string, signal?: AbortSignal): Promise<T> {
   const url = new URL(`${API}/${path}`);
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
   url.searchParams.set("key", key);
-  const res = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS), cache: "no-store" });
+  const t = AbortSignal.timeout(TIMEOUT_MS);
+  const res = await fetch(url, { signal: signal ? AbortSignal.any([signal, t]) : t, cache: "no-store" });
   if (res.ok) return (await res.json()) as T;
 
   const body = (await res.json().catch(() => ({}))) as ApiError;
@@ -71,13 +73,14 @@ interface VideosResponse {
  * videos.list for up to 50 ids (1 unit). Returns only playable videos,
  * in the order the ids were given.
  */
-export async function verifyVideos(ids: string[], key: string): Promise<VerifiedVideo[]> {
+export async function verifyVideos(ids: string[], key: string, signal?: AbortSignal): Promise<VerifiedVideo[]> {
   const unique = [...new Set(ids.filter(Boolean))].slice(0, 50);
   if (!unique.length) return [];
   const json = await call<VideosResponse>(
     "videos",
     { part: "snippet,contentDetails,status", id: unique.join(","), maxResults: "50" },
-    key
+    key,
+    signal
   );
   const byId = new Map<string, VerifiedVideo>();
   for (const v of json.items ?? []) {
@@ -102,7 +105,11 @@ interface SearchResponse {
 }
 
 /** search.list + videos.list (101 units). Ranked best-first; empty if nothing fits. */
-export async function resolveWithYouTubeApi(target: TargetTrack, key: string): Promise<VerifiedVideo[]> {
+export async function resolveWithYouTubeApi(
+  target: TargetTrack,
+  key: string,
+  signal?: AbortSignal
+): Promise<VerifiedVideo[]> {
   const q = `${target.artist} ${target.title}`.trim();
   const search = await call<SearchResponse>(
     "search",
@@ -115,10 +122,11 @@ export async function resolveWithYouTubeApi(target: TargetTrack, key: string): P
       maxResults: "10",
       q,
     },
-    key
+    key,
+    signal
   );
   const ids = (search.items ?? []).map((i) => i.id?.videoId).filter((id): id is string => Boolean(id));
   if (!ids.length) return [];
-  const verified = await verifyVideos(ids, key);
+  const verified = await verifyVideos(ids, key, signal);
   return rankCandidates(verified, target);
 }

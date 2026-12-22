@@ -22,6 +22,7 @@ import VinylCursor from "@/components/game/VinylCursor";
 import RoomBackdrop from "@/components/game/RoomBackdrop";
 import PhaseWipe from "@/components/game/PhaseWipe";
 import MagneticButton from "@/components/game/MagneticButton";
+import RoomChat from "@/components/RoomChat";
 
 function Centered({ children }: { children: React.ReactNode }) {
   return (
@@ -303,6 +304,8 @@ export default function RoomPage() {
         </motion.div>
       </AnimatePresence>
       </div>
+      {/* Outside the phase screens: one channel + history for the whole game */}
+      <RoomChat code={room.code} me={me} players={players} lift={room.phase === "LOBBY"} />
     </main>
   );
 }

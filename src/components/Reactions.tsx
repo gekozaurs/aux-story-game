@@ -41,7 +41,12 @@ export const ReactionBar = memo(function ReactionBar({
   onReact: (e: Reaction) => void;
 }) {
   return (
-    <div className="flex items-center justify-around gap-1 rounded-full border border-line bg-surface px-2 py-1">
+    // A pill under the card; a vertical sticker strip in the side rail (lg+)
+    <div
+      role="group"
+      aria-label="React"
+      className="react-strip flex w-full max-w-[420px] items-center justify-around gap-1 rounded-full px-2 py-1 lg:w-14 lg:flex-col lg:px-1 lg:py-2"
+    >
       {REACTIONS.map((e) => (
         <button
           key={e}

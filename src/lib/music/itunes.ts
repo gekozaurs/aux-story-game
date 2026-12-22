@@ -29,7 +29,7 @@ interface RawITunes {
   trackExplicitness?: string;
 }
 
-const TIMEOUT_MS = 5000;
+const TIMEOUT_MS = 3000;
 
 function normalize(r: RawITunes): ITunesTrack | null {
   if (r.wrapperType !== "track" || r.kind !== "song" || !r.trackId || !r.trackName) return null;

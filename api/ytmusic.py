@@ -19,6 +19,7 @@ from urllib.parse import urlparse, parse_qs
 import json
 import os
 import re
+import time
 import unicodedata
 
 try:
@@ -133,6 +134,7 @@ class handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        global _client
         if os.environ.get("MUSIC_YTMUSIC_ENABLED", "").strip().lower() in _OFF:
             return self._send(503, {"error": "disabled", "message": "ytmusic resolver is turned off"})
 
@@ -144,6 +146,19 @@ class handler(BaseHTTPRequestHandler):
             return self._send(500, {"error": "dependency_missing", "message": _IMPORT_ERROR})
 
         qs = parse_qs(urlparse(self.path).query)
+
+        # Warm-up ping (sent when a round starts): pay the cold start and the
+        # YouTube Music visitor-id fetch (~0.8s) now, not on the first real pick
+        if qs.get("warm"):
+            t0 = time.perf_counter()
+            try:
+                _get_client().headers  # noqa: B018 - property fetches the visitor id once
+                ok = True
+            except Exception:
+                _client = None
+                ok = False
+            return self._send(200, {"warm": ok, "ms": round((time.perf_counter() - t0) * 1000)})
+
         artist = (qs.get("artist", [""])[0] or "").strip()[:200]
         title = (qs.get("title", [""])[0] or "").strip()[:200]
         try:
@@ -157,7 +172,6 @@ class handler(BaseHTTPRequestHandler):
             raw = _get_client().search(f"{artist} {title}".strip(), filter="songs", limit=5)
         except Exception as e:
             # Blocked, rate limited, changed response shape, network error...
-            global _client
             _client = None  # start fresh next time
             return self._send(502, {"error": "upstream_failed", "message": str(e)[:300]})
 

@@ -57,6 +57,8 @@ export default function Voting({ room, me, players, submissions, ratings, isHost
   const track = useMemo<PlayerTrack | null>(() => (current ? playerTrackOf(current) : null), [current]);
   const look = useMemo(() => (current ? lookOf(current) : undefined), [current]);
   const overlay = useMemo(() => <FloatingReactions layerRef={layerRef} />, [layerRef]);
+  // Beside the card on wide screens (no scrolling to react), under it on phones
+  const reactionRail = useMemo(() => <ReactionBar onReact={send} />, [send]);
 
   const isMine = current?.player_id === me.id;
   const author = players.find((p) => p.id === current?.player_id);
@@ -168,10 +170,8 @@ export default function Voting({ room, me, players, submissions, ratings, isHost
           activeIndex={idx}
           look={look}
           overlay={overlay}
+          rail={reactionRail}
         />
-        <div className="flex w-full max-w-[420px] flex-col items-center">
-          <ReactionBar onReact={send} />
-        </div>
       </section>
 
       {/* Synced progress: done / now / up next */}
