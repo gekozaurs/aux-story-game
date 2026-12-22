@@ -9,6 +9,8 @@ import { supabase } from "@/lib/supabase";
  * - Live: Realtime postgres_changes INSERTs for this room.
  * - Fetch: the newest HISTORY messages, once the channel is subscribed and
  *   again after every reconnect (tab woke up, network blip), so nothing is missed.
+ * - Sends are rate limited (see SEND_BURST): each message is a database write
+ *   plus one Realtime message per player.
  * - Send is optimistic: the bubble shows at once, then swaps for the stored row.
  *
  * Lives on the room page (outside the phase screens), so the channel and the
@@ -29,6 +31,16 @@ export interface ChatMessage {
 
 export const CHAT_MAX_LEN = 500;
 const HISTORY = 150;
+
+/** Send up to this many messages back to back… */
+const SEND_BURST = 3;
+/** …then one per this long. A full room of 8 spamming costs ~32 Realtime messages/s. */
+const SEND_EVERY_MS = 2000;
+/** The same text again within this long is dropped */
+const REPEAT_MS = 3000;
+
+/** Why a message wasn't sent: too fast, or the same text again. null = on its way */
+export type SendBlock = "fast" | "repeat" | null;
 
 /** Table missing (snippet not run yet): PostgREST / Postgres codes */
 const MISSING = new Set(["42P01", "PGRST205", "PGRST202"]);
@@ -55,6 +67,10 @@ export function useRoomChat(code: string, me: { id: string; name: string } | nul
   useEffect(() => {
     meRef.current = me;
   });
+
+  /** Token bucket: `left` sends available as of `at` */
+  const bucket = useRef({ left: SEND_BURST, at: 0 });
+  const lastSent = useRef({ body: "", at: 0 });
 
   const load = useCallback(async () => {
     const { data, error } = await supabase
@@ -90,11 +106,8 @@ export function useRoomChat(code: string, me: { id: string; name: string } | nul
     };
   }, [code, enabled, load]);
 
-  const send = useCallback(
-    async (text: string, retryId?: string) => {
-      const who = meRef.current;
-      const body = text.trim().slice(0, CHAT_MAX_LEN);
-      if (!who || !body) return;
+  const post = useCallback(
+    async (who: { id: string; name: string }, body: string, retryId?: string) => {
       const tempId = retryId ?? `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       const local: ChatMessage = {
         id: tempId,
@@ -121,12 +134,26 @@ export function useRoomChat(code: string, me: { id: string; name: string } | nul
     [code]
   );
 
-  const retry = useCallback(
-    (m: ChatMessage) => {
-      if (m.failed) void send(m.body, m.id);
+  /** Sends unless it's too soon. When blocked nothing is sent, so keep the draft. */
+  const send = useCallback(
+    (text: string, retryId?: string): SendBlock => {
+      const who = meRef.current;
+      const body = text.trim().slice(0, CHAT_MAX_LEN);
+      if (!who || !body) return null;
+      const now = Date.now();
+      const same = body.toLowerCase() === lastSent.current.body.toLowerCase();
+      if (!retryId && same && now - lastSent.current.at < REPEAT_MS) return "repeat";
+      const left = Math.min(SEND_BURST, bucket.current.left + (now - bucket.current.at) / SEND_EVERY_MS);
+      if (left < 1) return "fast";
+      bucket.current = { left: left - 1, at: now };
+      lastSent.current = { body, at: now };
+      void post(who, body, retryId);
+      return null;
     },
-    [send]
+    [post]
   );
+
+  const retry = useCallback((m: ChatMessage): SendBlock => (m.failed ? send(m.body, m.id) : null), [send]);
 
   return { messages, status, send, retry };
 }

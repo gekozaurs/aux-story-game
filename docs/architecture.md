@@ -28,6 +28,7 @@ Next.js 16 (App Router) client app + Supabase (Postgres, Realtime, Storage). No 
 - `GET /api/music/resolve`: picked track → YouTube video id (memo → Supabase cache → ytmusic → yt-search → YouTube Data API search as last resort). Tiers live in `src/lib/music/`; the matching rules in `match.ts` are mirrored in `api/ytmusic.py`.
 - `GET /api/ytmusic` (`api/ytmusic.py`, Python): YouTube Music search via `ytmusicapi`.
 - `POST /api/images/random`: round image from Pinterest boards, custom `room_images`, or mocks.
+- `GET /api/cron/keep-alive`: a few daily Supabase reads (Vercel cron, `CRON_SECRET`) to help keep the free tier from pausing.
 - `GET /api/boards/preview`: Pinterest RSS preview for saved boards.
 
 ## Supabase

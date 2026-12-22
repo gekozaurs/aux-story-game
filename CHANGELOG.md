@@ -14,6 +14,7 @@ Save stories as a video or a picture, a bigger stage on big monitors, and far fe
   - **MP4:** a 1080×1920 video (`mediabunny`) as long as the snippet, with the song's Apple preview as its sound and a 250ms fade-out. The vinyl spins at 3.2s a turn, and the Album card's progress bar and countdown move. Saving shows progress and can be cancelled.
   - **PNG fallback:** the video is saved as a PNG, with a message saying why, when the browser can't encode it (Firefox, older Safari), the song has no preview, or its audio can't be fetched.
 - **Image and audio proxy** (`/api/images/proxy`): serves photos, cover art and song previews whose hosts block cross-origin reads, so they can be exported. HTTPS only, with a strict host allowlist that is checked again on every redirect to prevent SSRF, plus file type and size (20 MB) limits.
+- **Daily keep-alive** (`/api/cron/keep-alive`, `vercel.json`): a few small reads a day, so Supabase's free tier is less likely to pause the project. Needs `CRON_SECRET` in Vercel.
 
 ### Changed
 - **YouTube songs keep their Apple preview link** when locked in, so new stories can be saved as MP4.
@@ -22,9 +23,10 @@ Save stories as a video or a picture, a bigger stage on big monitors, and far fe
   - The safety poll runs every 30s for players and 10s for the host (was 5s for everyone), and goes back to 5s while Realtime is down. Boards and images are only polled in the lobby.
   - Players' hidden tabs stop polling and catch up when reopened. The host's tab keeps polling.
   - Each player holds 7 Realtime subscriptions instead of 12. Kicks, withdrawn songs and removed boards now send a small "refetch" broadcast (`roomSync.ts`) in place of the unfiltered delete listeners.
-
 - **Song matching** tries the free sources first: YouTube Music songs, then its videos, then `yt-search`. The YouTube Data API is searched only when all of them miss, and `MUSIC_YOUTUBE_SEARCH_ENABLED=false` turns that off.
 - **Full songs only:** if there's no full version, players are asked to pick another song instead of getting a 30-second preview. A preview is locked in only when the timer runs out mid-search. A failed lookup is retried once.
+- **Emoji reactions** are sent in batches: your own show instantly, and others get them within about 2 seconds, up to 12 per batch.
+- **Chat cooldown:** 3 quick messages, then one every 2 seconds. The same text twice in 3 seconds is held back. A blocked message stays in the box.
 
 ### Fixed
 - Covers, karaoke, remixes and songs by other artists no longer stand in for the picked song ("One Dance" played an 8-bit cover). The artist must be credited and the version must match.

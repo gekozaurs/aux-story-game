@@ -1,9 +1,9 @@
 "use client";
 
-import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { MessageCircle, RotateCw, Send, X } from "lucide-react";
-import { CHAT_MAX_LEN, useRoomChat, type ChatMessage } from "@/hooks/useRoomChat";
+import { CHAT_MAX_LEN, useRoomChat, type ChatMessage, type SendBlock } from "@/hooks/useRoomChat";
 import type { Player } from "@/types/game";
 
 interface Props {
@@ -39,6 +39,12 @@ function useKeyboardInset(active: boolean) {
   }, [active]);
   return inset;
 }
+
+const BLOCK_NOTE = {
+  fast: "Slow down a sec, then send it",
+  repeat: "You just said that",
+} as const;
+const BLOCK_NOTE_MS = 2000;
 
 const timeOf = (iso: string) => {
   const d = new Date(iso);
@@ -115,11 +121,23 @@ function RoomChat({ code, me, players, lift = false }: Props) {
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);
 
+  /* ----------------------------- cooldown ----------------------------- */
+  // A new object each time, so a repeated block restarts the timer
+  const [blocked, setBlocked] = useState<{ why: SendBlock }>({ why: null });
+  useEffect(() => {
+    if (!blocked.why) return;
+    const t = setTimeout(() => setBlocked({ why: null }), BLOCK_NOTE_MS);
+    return () => clearTimeout(t);
+  }, [blocked]);
+  const onRetry = useCallback((m: ChatMessage) => setBlocked({ why: retry(m) }), [retry]);
+
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!draft.trim()) return;
+    const why = send(draft);
+    setBlocked({ why });
+    if (why) return; // not sent: the draft stays, ready to send again
     stick.current = true;
-    void send(draft);
     setDraft("");
   };
 
@@ -197,13 +215,17 @@ function RoomChat({ code, me, players, lift = false }: Props) {
                 mine={m.player_id === me.id}
                 first={messages[i - 1]?.player_id !== m.player_id || messages[i - 1]?.player_name !== m.player_name}
                 color={colorOf(m.player_id)}
-                onRetry={retry}
+                onRetry={onRetry}
               />
             ))
           )}
         </ol>
 
-        <form onSubmit={submit} className="flex items-center gap-2 border-t-2 border-ink p-2.5">
+        <form onSubmit={submit} className="relative flex items-center gap-2 border-t-2 border-ink p-2.5">
+          {/* Floats over the list, so nothing shifts */}
+          <p role="status" className="pointer-events-none absolute inset-x-0 bottom-full mb-2 flex justify-center">
+            {blocked.why && <span className="stamp text-xs">{BLOCK_NOTE[blocked.why]}</span>}
+          </p>
           <label htmlFor={`${panelId}-input`} className="sr-only">
             Message
           </label>

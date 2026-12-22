@@ -5,13 +5,23 @@ import type { RealtimeChannel } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
 import { REACTIONS, type Reaction } from "@/types/game";
 
-const MIN_GAP_MS = 90; // per-sender rate limit
+const MIN_GAP_MS = 90; // between my own taps
+/** Others get at most one message per sender in this window. A full room of 8
+ *  mashing costs ~32 Realtime messages/s (free tier: 100/s for the whole project). */
+const BATCH_MS = 2000;
+/** Emoji per message; taps past this only show on the sender's own screen */
+const BATCH_MAX = 12;
+/** A received batch floats up over this long, not all at once */
+const PLAYBACK_MS = 1200;
 /** Hard cap on live particles; the oldest is recycled when a new one arrives */
 const MAX_ON_SCREEN = 24;
 
 /**
  * Floating emoji reactions, synced to everyone in the room with Supabase
  * Realtime Broadcast (nothing is written to the database).
+ *
+ * My own taps show instantly. The first tap is sent right away; taps in the
+ * next BATCH_MS go out together as one message.
  *
  * Rendering is imperative on purpose: each emoji is one <span> animated with
  * the Web Animations API (transform + opacity only, so it runs on the
@@ -21,7 +31,10 @@ const MAX_ON_SCREEN = 24;
 export function useReactions(code: string, enabled: boolean) {
   const layerRef = useRef<HTMLDivElement>(null);
   const channelRef = useRef<RealtimeChannel | null>(null);
-  const lastSent = useRef(0);
+  const lastTap = useRef(0);
+  const queue = useRef<Reaction[]>([]);
+  /** Running while a batch window is open */
+  const windowTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const spawn = useCallback((emoji: Reaction) => {
     const layer = layerRef.current;
@@ -55,16 +68,29 @@ export function useReactions(code: string, enabled: boolean) {
 
   useEffect(() => {
     if (!enabled || !code) return;
+    const playback = new Set<ReturnType<typeof setTimeout>>();
     const channel = supabase
       .channel(`reactions-${code}`, { config: { broadcast: { self: false } } })
       .on("broadcast", { event: "react" }, ({ payload }) => {
-        const emoji = payload?.emoji as Reaction;
-        if (REACTIONS.includes(emoji)) spawn(emoji);
+        const batch: unknown[] = Array.isArray(payload?.emojis) ? payload.emojis.slice(0, BATCH_MAX) : [];
+        batch.forEach((emoji, i) => {
+          if (!REACTIONS.includes(emoji as Reaction)) return;
+          if (i === 0) return spawn(emoji as Reaction);
+          const id = setTimeout(() => {
+            playback.delete(id);
+            spawn(emoji as Reaction);
+          }, (i * PLAYBACK_MS) / batch.length);
+          playback.add(id);
+        });
       })
       .subscribe();
     channelRef.current = channel;
     return () => {
       channelRef.current = null;
+      playback.forEach(clearTimeout);
+      if (windowTimer.current) clearTimeout(windowTimer.current);
+      windowTimer.current = null;
+      queue.current = [];
       supabase.removeChannel(channel);
     };
   }, [code, enabled, spawn]);
@@ -72,10 +98,20 @@ export function useReactions(code: string, enabled: boolean) {
   const send = useCallback(
     (emoji: Reaction) => {
       const now = Date.now();
-      if (now - lastSent.current < MIN_GAP_MS) return;
-      lastSent.current = now;
+      if (now - lastTap.current < MIN_GAP_MS) return;
+      lastTap.current = now;
       spawn(emoji); // show my own instantly
-      void channelRef.current?.send({ type: "broadcast", event: "react", payload: { emoji } });
+      if (queue.current.length < BATCH_MAX) queue.current.push(emoji);
+
+      const flush = () => {
+        windowTimer.current = null;
+        if (!queue.current.length) return; // went quiet: the next tap is instant again
+        const emojis = queue.current;
+        queue.current = [];
+        void channelRef.current?.send({ type: "broadcast", event: "react", payload: { emojis } });
+        windowTimer.current = setTimeout(flush, BATCH_MS);
+      };
+      if (!windowTimer.current) flush();
     },
     [spawn]
   );

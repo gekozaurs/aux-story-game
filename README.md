@@ -83,6 +83,7 @@ Create `.env.local` in the project root:
 | `MUSIC_YTMUSIC_ENABLED`, `MUSIC_YTSEARCH_ENABLED` | optional | Set to `false` to switch off a resolver tier |
 | `MUSIC_YOUTUBE_SEARCH_ENABLED` | optional | Set to `false` to never spend YouTube Data API search quota. The key is still used to check that videos can be embedded (1 unit) |
 | `MUSIC_CACHE_TTL_DAYS` | optional | How long a resolved song stays cached (1–30, default 30) |
+| `CRON_SECRET` | recommended on Vercel | Any long random string. Lets the daily keep-alive cron (`vercel.json`) make a few reads, so Supabase is less likely to pause a free project after a quiet week. Without it the cron is refused |
 | `ITUNES_COUNTRY` | optional | iTunes storefront for search and previews (default `US`) |
 | `PINTEREST_RSS_URLS` | optional | Comma-separated board RSS feeds for the default photo pool |
 | `PINTEREST_ACCESS_TOKEN`, `PINTEREST_BOARD_ID` | optional | Pinterest API photo source |
@@ -162,7 +163,7 @@ Where the beta stops and what to fix before scaling past friend groups.
 ### Supabase & Realtime
 
 - **Free-tier pausing:** inactive projects are paused and must be resumed manually from the dashboard.
-- **Realtime caps:** concurrent connections and messages per second are limited per plan. Each player holds a channel for room state and presence, plus one each for reactions, reveal broadcasts and chat.
+- **Realtime caps:** concurrent connections and messages per second are limited per plan. Each player holds a channel for room state and presence, plus one each for reactions, reveal broadcasts and chat. Emoji are sent in batches every 2 seconds, and chat allows 3 quick messages, then one every 2 seconds. Both limits run in the browser, so they stop spam from players, not from someone calling the API directly.
 - **Two setup steps outside `setup_all.sql`:** the music and chat tables live in `supabase/standalone/` and must be run separately.
 - **Storage growth:** players can upload private photos to the `story-images` bucket. Files are removed when a player deletes one in the app, but nothing cleans up images or rows from finished or abandoned rooms, so storage and egress keep growing.
 - **Open database policies:** all writes are client-side calls in `src/lib/actions.ts` using the anon key. RLS is enabled, but the policies allow everything (`using (true) with check (true)`). Anyone with the public key can read or change any room. Chat is tighter: messages can only be inserted as a player in that room, and can't be edited or deleted. The music cache tables are server-only.
