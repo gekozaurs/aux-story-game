@@ -24,7 +24,7 @@
 - Photo sources: default vibe feeds, shared Pinterest boards, custom image links and uploads (private to each player)
 - **Saved Pinterest boards:** save a board once and load it into any future room in one tap (stored in your browser, per display name)
 - **Song search via the iTunes catalog** (no API key, no quota), with a waveform scrubber to pick the snippet
-- **Hybrid music resolution:** a picked song is matched to a full-length YouTube video by racing YouTube Music, `yt-search` and the YouTube Data API. Results are cached in Supabase for up to 30 days. If nothing matches, the song plays from iTunes' 30-second preview.
+- **Hybrid music resolution:** a picked song is matched to a full-length YouTube video using YouTube Music, then `yt-search`, then the YouTube Data API as a last resort. Results are cached in Supabase for up to 30 days. If nothing matches, the player is asked to pick another song.
 - **Instant playback:** the iTunes preview plays while the full song is still being found, then hands over to YouTube without a gap
 - **Room chat:** a persistent text chat per room, with unread badges. It's available in every phase and kept for the life of the room
 - Story editor: Vinyl / Album / Pill / no sticker presets, free drag + pinch / rotate, snap guides, 7 photo filters
@@ -81,6 +81,7 @@ Create `.env.local` in the project root:
 | `YTMUSIC_SHARED_SECRET` | optional | When set, the `ytmusic` function only answers requests that send it |
 | `VERCEL_AUTOMATION_BYPASS_SECRET` | optional | Lets the resolver call `/api/ytmusic` on preview deployments that have Deployment Protection on |
 | `MUSIC_YTMUSIC_ENABLED`, `MUSIC_YTSEARCH_ENABLED` | optional | Set to `false` to switch off a resolver tier |
+| `MUSIC_YOUTUBE_SEARCH_ENABLED` | optional | Set to `false` to never spend YouTube Data API search quota. The key is still used to check that videos can be embedded (1 unit) |
 | `MUSIC_CACHE_TTL_DAYS` | optional | How long a resolved song stays cached (1–30, default 30) |
 | `ITUNES_COUNTRY` | optional | iTunes storefront for search and previews (default `US`) |
 | `PINTEREST_RSS_URLS` | optional | Comma-separated board RSS feeds for the default photo pool |
@@ -139,7 +140,7 @@ supabase/standalone/         Snippets run separately: music resolution, room cha
 docs/                        architecture, decisions, backlog
 ```
 
-**How a song gets played:** search hits the iTunes catalog. When a player picks a track, `/api/music/resolve` checks an in-memory memo, then the Supabase cache, then races the YouTube tiers: YouTube Music first, `yt-search` after 1.5s, and the YouTube Data API after 3s (skipped once the day's quota is used up). The first good match wins and the others are cancelled. After 6s it gives up and uses the iTunes 30-second preview. Every response carries `X-Resolver` and `Server-Timing` headers that show which tier answered and how long each took. A room start also sends a warm-up request so the first pick doesn't wait on a cold Python function.
+**How a song gets played:** search hits the iTunes catalog. When a player picks a track, `/api/music/resolve` checks an in-memory memo, then the Supabase cache, then tries YouTube: YouTube Music first (songs, then videos), and `yt-search` if that misses or takes over 1.5s. The YouTube Data API is searched only after both have come up empty (skipped once the day's quota is used up). A match must credit the artist, fit the song's length and be the same version, so a cover, remix or live take never stands in for the original. After 7s it gives up and the player is asked to pick another song. The iTunes 30-second preview plays while the match is loading, and is locked in only if the round timer runs out first. Every response carries `X-Resolver` and `Server-Timing` headers that show which tier answered and how long each took. A room start also sends a warm-up request so the first pick doesn't wait on a cold Python function.
 
 **How sync works:** all game state lives in the `rooms` row and is pushed to every client over Supabase Realtime. Only the host's browser moves the game forward (`useHostAutomation`), and every write is a guarded compare-and-set, so two clients can't double-advance a phase.
 
@@ -150,9 +151,9 @@ Where the beta stops and what to fix before scaling past friend groups.
 ### Vercel & Hosting
 
 - **Shared outbound IP:** the image, board and music routes call Pinterest, Unsplash/Pexels, iTunes, YouTube Music and YouTube from Vercel's shared egress IPs, so upstream throttling can hit every room at once. Only song resolutions are cached; images, boards and searches are not.
-- **Unofficial YouTube sources:** `ytmusicapi` and `yt-search` scrape YouTube without an API key. They can break or be rate-limited whenever YouTube changes. The pipeline then falls back to the Data API and finally to the 30-second iTunes preview.
+- **Unofficial YouTube sources:** `ytmusicapi` and `yt-search` scrape YouTube without an API key. They can break or be rate-limited whenever YouTube changes. The pipeline then falls back to the Data API; if that finds nothing either, the player has to pick another song.
 - **YouTube quota:** the Data API allows 10,000 units/day, and a match costs 101, so it can only cover about 100 songs a day. It's used only when the free tiers miss, and a flag stops further calls until the quota resets.
-- **Previews are 30 seconds:** a song that falls back to its iTunes preview plays only that clip, not the snippet the player picked.
+- **Previews are 30 seconds:** if the round timer runs out before a song is matched, it's locked in as its iTunes preview and plays only that clip.
 - **Serverless cold starts and timeouts:** the first request after idle is slower, and slow upstream feeds can hit the function time limit.
 - **Stateless hosting:** no server holds game state; every room depends on Supabase Realtime for sync.
 - **Hobby-tier limits:** function invocations, bandwidth and build minutes are capped, and the free tier is not meant for commercial traffic.

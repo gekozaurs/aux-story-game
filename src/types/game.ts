@@ -294,4 +294,6 @@ export type ResolveResult =
       durationSec: number;
       thumbnail: string;
       itunesId: number | null;
+      /** A YouTube tier failed rather than found nothing: asking again may work */
+      retryable: boolean;
     };

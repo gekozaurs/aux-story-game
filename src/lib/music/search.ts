@@ -16,6 +16,9 @@ import { searchYtMusic, ytMusicEnabled, type YtMusicSong } from "./ytmusic";
  *   3. Still no hit naming every word → YouTube Music (free, our own Python
  *      function), which handles typos and songs missing from iTunes.
  *
+ * If iTunes itself fails (rate limit, timeout), step 2 is skipped and YouTube
+ * Music answers alone; only if that fails too does searchSongs throw.
+ *
  * Never calls the YouTube Data API. Fallback failures keep what was found.
  */
 
@@ -29,6 +32,8 @@ export type SearchStep = "itunes" | "retry" | "artist" | "ytmusic";
 export interface SongSearchResult {
   hits: SongHit[];
   steps: SearchStep[];
+  /** iTunes failed: these are YouTube Music's results only, so don't cache them for long */
+  degraded: boolean;
 }
 
 /* ------------------------------ matching ------------------------------- */
@@ -159,8 +164,22 @@ export async function searchSongs(
   const query = words(term);
   const steps: SearchStep[] = ["itunes"];
 
-  const primary = (await searchITunes(term, { limit, country })).map(fromITunes);
-  if (!query.length || primary.some((h) => scoreHit(h, query).strong)) return { hits: primary, steps };
+  let primary: SongHit[] = [];
+  try {
+    primary = (await searchITunes(term, { limit, country })).map(fromITunes);
+  } catch (e) {
+    // More iTunes calls would only make a rate limit worse
+    console.warn("[music/search] iTunes failed, using YouTube Music:", e);
+    if (!ytMusicEnabled()) throw e;
+    const hits = (await searchYtMusic(term))
+      .map((s) => scoreHit(fromYtMusic(s), query))
+      .sort(rank)
+      .map((s) => s.hit);
+    return { hits: hits.slice(0, limit), steps: ["itunes", "ytmusic"], degraded: true };
+  }
+  if (!query.length || primary.some((h) => scoreHit(h, query).strong)) {
+    return { hits: primary, steps, degraded: false };
+  }
 
   // Step 2: iTunes retries, scored locally
   const pool: SongHit[] = [...primary];
@@ -207,5 +226,5 @@ export async function searchSongs(
     .map((s) => s.hit)
     .filter(keep);
   const rest = primary.filter(keep);
-  return { hits: [...best, ...rest].slice(0, limit), steps };
+  return { hits: [...best, ...rest].slice(0, limit), steps, degraded: false };
 }

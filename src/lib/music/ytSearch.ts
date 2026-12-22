@@ -4,12 +4,12 @@ import { envFlag, rankCandidates, type TargetTrack, type VideoCandidate } from "
 
 /**
  * Tertiary resolver: yt-search scrapes YouTube's public results page. No quota,
- * but unofficial and can't confirm embeddability. Used only when ytmusicapi and
- * the official API both came up empty. Off with MUSIC_YTSEARCH_ENABLED=false.
+ * but unofficial and can't confirm embeddability. Used when ytmusicapi came up
+ * empty or is slow, always before the official API. Off with MUSIC_YTSEARCH_ENABLED=false.
  */
 
 /** Typical scrape: 1.5–3.5s */
-const TIMEOUT_MS = 5000;
+const TIMEOUT_MS = 4000;
 
 type Yts = typeof ytsModule;
 let ytsPromise: Promise<Yts | null> | undefined;
@@ -73,7 +73,9 @@ export async function resolveWithYtSearch(target: TargetTrack): Promise<YtSearch
   });
   try {
     const res = await Promise.race([yts({ query, pages: 1 }), timeout]);
-    const cands: YtSearchVideo[] = (res.videos ?? [])
+    // YouTube always lists something; an empty page means we were blocked or it changed
+    if (!res.videos?.length) throw new Error("yt-search returned no videos");
+    const cands: YtSearchVideo[] = res.videos
       .slice(0, 15)
       .filter((v) => v.seconds > 0) // drops live streams / premieres
       .map((v) => ({

@@ -25,7 +25,7 @@ Next.js 16 (App Router) client app + Supabase (Postgres, Realtime, Storage). No 
 ## API routes (`src/app/api`)
 
 - `GET /api/music/search`: iTunes catalog search (no key).
-- `GET /api/music/resolve`: picked track → YouTube video id (memo → Supabase cache → hedged race of ytmusic / yt-search / YouTube Data API) or the iTunes 30s preview. Tiers live in `src/lib/music/`.
+- `GET /api/music/resolve`: picked track → YouTube video id (memo → Supabase cache → ytmusic → yt-search → YouTube Data API search as last resort). Tiers live in `src/lib/music/`; the matching rules in `match.ts` are mirrored in `api/ytmusic.py`.
 - `GET /api/ytmusic` (`api/ytmusic.py`, Python): YouTube Music search via `ytmusicapi`.
 - `POST /api/images/random`: round image from Pinterest boards, custom `room_images`, or mocks.
 - `GET /api/boards/preview`: Pinterest RSS preview for saved boards.

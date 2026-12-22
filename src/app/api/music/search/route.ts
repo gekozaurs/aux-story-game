@@ -11,7 +11,7 @@ import type { TrackResult } from "@/types/game";
  * iTunes hits carry no YouTube id yet (videoId = ""); the picked track goes
  * through /api/music/resolve. YouTube Music hits already have their video
  * (source "youtube"), so they play directly, with no preview and no itunesId.
- * Mock tracks are returned only if iTunes itself fails.
+ * Mock tracks are returned only if iTunes and YouTube Music both fail.
  */
 export async function GET(req: NextRequest) {
   const q = (req.nextUrl.searchParams.get("q") ?? "").trim().slice(0, 100);
@@ -21,7 +21,7 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const { hits, steps } = await searchSongs(q, { limit: 15 });
+    const { hits, steps, degraded } = await searchSongs(q, { limit: 15 });
     const results: TrackResult[] = hits.map((t) => ({
       videoId: t.source === "ytmusic" ? t.videoId : "",
       title: t.title,
@@ -38,14 +38,16 @@ export async function GET(req: NextRequest) {
       { mock: false, results },
       {
         headers: {
-          "Cache-Control": "public, s-maxage=3600, stale-while-revalidate=86400",
+          "Cache-Control": degraded
+            ? "public, s-maxage=60"
+            : "public, s-maxage=3600, stale-while-revalidate=86400",
           // Which steps ran (itunes, retry, artist, ytmusic): "itunes" alone is the fast path
           "X-Search-Path": steps.join(","),
         },
       }
     );
   } catch (e) {
-    // iTunes down or timed out: keep the game playable with known-good tracks
+    // iTunes and YouTube Music both down: keep the game playable with known-good tracks
     const ql = q.toLowerCase();
     const matches = MOCK_TRACKS.filter(
       (t) => t.title.toLowerCase().includes(ql) || t.artist.toLowerCase().includes(ql)

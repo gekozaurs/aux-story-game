@@ -41,10 +41,10 @@ const STEPS: { key: Step; label: string; icon: typeof Music2 }[] = [
   { key: "look", label: "Look", icon: Sparkles },
 ];
 
-/** Lock-in waits this long for the YouTube match, then settles for the 30s preview */
-const RESOLVE_WAIT_MS = 6000;
-/** The server gives up on YouTube at ~6s; past this the request itself is stuck */
+/** The server gives up on YouTube at ~7s; past this the request itself is stuck */
 const RESOLVE_TIMEOUT_MS = 9000;
+/** Pause before the one retry, after a failure (not after a real "no match") */
+const RESOLVE_RETRY_MS = 600;
 /** Wake the ytmusic function at most this often (it stays warm for minutes) */
 const WARM_EVERY_MS = 4 * 60_000;
 let lastWarm = 0;
@@ -53,12 +53,23 @@ const PREVIEW_SEC = 30;
 /** Has something to play: a YouTube id, or (source "preview") a preview clip */
 const isPlayable = (t: TrackResult) => (t.source === "preview" ? Boolean(t.previewUrl) : Boolean(t.videoId));
 
-/** The catalog hit as its labeled iTunes 30s preview, if it has one */
+/** The catalog hit as its labeled iTunes 30s preview, if it has one. Only the
+ *  auto-lock uses it, when time runs out before the full song is found. */
 const asPreview = (t: TrackResult): TrackResult | null =>
   t.previewUrl ? { ...t, source: "preview", videoId: "", altVideoIds: [], durationSec: PREVIEW_SEC } : null;
 
-/** Find something playable for a catalog hit (YouTube match, else its preview). null = nothing / aborted */
+/** Find the full song for a catalog hit, trying twice if something failed. null = no match / aborted */
 async function resolveTrack(t: TrackResult, signal: AbortSignal): Promise<TrackResult | null> {
+  const first = await askResolver(t, signal);
+  if (first !== "failed") return first;
+  await new Promise((res) => setTimeout(res, RESOLVE_RETRY_MS));
+  if (signal.aborted) return null;
+  const second = await askResolver(t, signal);
+  return second === "failed" ? null : second;
+}
+
+/** One /api/music/resolve call. null = no full version exists; "failed" = worth asking again */
+async function askResolver(t: TrackResult, signal: AbortSignal): Promise<TrackResult | null | "failed"> {
   const qs = new URLSearchParams({ artist: t.artist, title: t.title });
   if (t.durationSec > 0) qs.set("dur", String(t.durationSec));
   if (t.itunesId) qs.set("itunesId", String(t.itunesId));
@@ -69,9 +80,7 @@ async function resolveTrack(t: TrackResult, signal: AbortSignal): Promise<TrackR
   signal.addEventListener("abort", stop, { once: true });
   try {
     const r = await fetch(`/api/music/resolve?${qs}`, { signal: ctrl.signal });
-    if (!r.ok) return null;
-    const j = (await r.json()) as ResolveResult;
-    const itunesId = t.itunesId ?? j.itunesId;
+    const j = (await r.json()) as ResolveResult | { source: null; retryable?: boolean };
     if (j.source === "youtube" && j.videoId) {
       return {
         ...t,
@@ -79,23 +88,13 @@ async function resolveTrack(t: TrackResult, signal: AbortSignal): Promise<TrackR
         videoId: j.videoId,
         altVideoIds: j.altVideoIds ?? [],
         durationSec: j.durationSec > 0 ? j.durationSec : t.durationSec,
-        itunesId,
+        itunesId: t.itunesId ?? j.itunesId,
       };
     }
-    if (j.source === "preview" && j.previewUrl) {
-      return {
-        ...t,
-        source: "preview",
-        videoId: "",
-        previewUrl: j.previewUrl,
-        altVideoIds: [],
-        durationSec: j.durationSec > 0 ? j.durationSec : PREVIEW_SEC,
-        itunesId,
-      };
-    }
-    return null;
+    // Only a 30s preview, or nothing: not the full song
+    return r.status >= 500 || (j.source !== "youtube" && j.retryable) ? "failed" : null;
   } catch {
-    return null; // aborted, timed out or offline
+    return signal.aborted ? null : "failed"; // timed out, offline, or not JSON
   } finally {
     clearTimeout(timer);
     signal.removeEventListener("abort", stop);
@@ -161,7 +160,7 @@ export default function SubmissionPhase({ room, me, players, submissions, isHost
   /** The picked song's /api/music/resolve call; `done` settles to the playable track (or null) */
   const resolving = useRef<{ id: string; ctrl: AbortController; done: Promise<TrackResult | null> } | null>(null);
   useEffect(() => () => resolving.current?.ctrl.abort(), []);
-  /** trackId of a pick that has nothing playable at all (no match, no preview) */
+  /** trackId of a pick that has no full version to play */
   const [failedId, setFailedId] = useState<string | null>(null);
 
   // A round started: wake the ytmusic function now so the first pick is warm
@@ -186,11 +185,8 @@ export default function SubmissionPhase({ room, me, players, submissions, isHost
 
     const id = trackId(t);
     const ctrl = new AbortController();
-    const done = resolveTrack(t, ctrl.signal).then((resolved) => {
-      if (ctrl.signal.aborted || resolving.current?.id !== id) return resolved;
-      // Nothing from the server (no match, timeout, offline): settle on the
-      // catalog's own 30s preview, so "Finding the full song…" always ends
-      const r = resolved ?? asPreview(t);
+    const done = resolveTrack(t, ctrl.signal).then((r) => {
+      if (ctrl.signal.aborted || resolving.current?.id !== id) return r;
       if (!r) {
         setFailedId(id);
         return null;
@@ -203,22 +199,11 @@ export default function SubmissionPhase({ room, me, players, submissions, isHost
     resolving.current = { id, ctrl, done };
   };
 
-  /** A playable version of `t`: as is, else the resolve (waiting up to waitMs), else its 30s preview */
-  const settle = async (t: TrackResult, waitMs: number): Promise<TrackResult | null> => {
+  /** The full version of `t`, waiting for its resolve (always settles). null = there isn't one */
+  const fullSong = async (t: TrackResult): Promise<TrackResult | null> => {
     if (isPlayable(t)) return t;
     const pending = resolving.current;
-    if (pending && waitMs > 0 && pending.id === trackId(t)) {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const r = await Promise.race([
-        pending.done,
-        new Promise<null>((res) => {
-          timer = setTimeout(() => res(null), waitMs);
-        }),
-      ]);
-      clearTimeout(timer);
-      if (r) return r;
-    }
-    return asPreview(t);
+    return pending?.id === trackId(t) ? pending.done : null;
   };
 
   const run = async (fn: () => Promise<unknown>, success?: string) => {
@@ -236,8 +221,9 @@ export default function SubmissionPhase({ room, me, players, submissions, isHost
   /* ------------------------------ lock in ------------------------------ */
   // One timer period = one photo of one round (a photo skip restarts the clock)
   const periodKey = `${room.round}|${room.image_url ?? ""}|${room.phase_ends_at ?? ""}`;
-  /** A lock-in request is on the wire (manual or auto): the other one waits */
-  const inFlight = useRef<"manual" | "auto" | null>(null);
+  /** "finding": a manual lock-in waits for the full song (the auto-lock may take
+   *  over). "manual" / "auto": a request is on the wire, the other one waits. */
+  const inFlight = useRef<"finding" | "manual" | "auto" | null>(null);
   /** periodKey we locked in for, set as soon as the write succeeds (before
    *  realtime delivers `mine`); cleared by "Change my song" */
   const lockedKey = useRef("");
@@ -246,27 +232,29 @@ export default function SubmissionPhase({ room, me, players, submissions, isHost
   const [autoLocking, setAutoLocking] = useState(false);
 
   // Latest values for a lock-in that waited on the resolve
-  const latestLock = useRef({ periodKey, startSec, draft });
+  const latestLock = useRef({ periodKey, startSec, draft, selected });
   useEffect(() => {
-    latestLock.current = { periodKey, startSec, draft };
+    latestLock.current = { periodKey, startSec, draft, selected };
   });
 
   const lockIn = async () => {
     if (!selected || inFlight.current) return;
-    inFlight.current = "manual";
+    inFlight.current = "finding";
     const key = periodKey;
     const picked = selected;
     await run(async () => {
+      const track = await fullSong(picked);
+      if (inFlight.current !== "finding") return; // time ran out: the auto-lock took over
+      inFlight.current = "manual";
       try {
-        const track = await settle(picked, RESOLVE_WAIT_MS);
-        if (!track) throw new Error("Couldn't find a playable version of this song. Try another one!");
+        const now = latestLock.current.selected;
+        if (now && trackId(now) !== trackId(picked)) return; // changed their mind meanwhile
+        if (!track) throw new Error("Couldn't find the full song. Pick another one!");
         if (latestLock.current.periodKey !== key) throw new Error("Too late, the round moved on.");
         const start = clampStart(latestLock.current.startSec, track.durationSec, snippet);
         await submitSong(room, me.id, track, start, latestLock.current.draft);
         lockedKey.current = key;
-        toast.success(track.source === "preview" ? "Locked in 🔒 · 30s preview" : "Locked in 🔒", {
-          id: "submission",
-        });
+        toast.success("Locked in 🔒", { id: "submission" });
       } finally {
         inFlight.current = null;
       }
@@ -286,12 +274,19 @@ export default function SubmissionPhase({ room, me, players, submissions, isHost
     autoFiredKey.current = key;
     const picked = selected;
     // Never opened a song, already locked in, or a manual lock-in is landing
-    if (!picked || mine || inFlight.current || lockedKey.current === key) return;
+    if (!picked || mine || lockedKey.current === key) return;
+    if (inFlight.current && inFlight.current !== "finding") return;
     if (room.phase !== "SUBMISSION") return;
+    // No time to wait: the full song if we have it, the 30s preview if we're
+    // still looking. Nothing if the search already came up empty.
+    const track = isPlayable(picked) ? picked : failedId === trackId(picked) ? null : asPreview(picked);
+    if (!track) {
+      toast.error(`Time's up — couldn't find the full song for ${picked.title}`, { id: "submission" });
+      return;
+    }
     inFlight.current = "auto";
     setAutoLocking(true);
     setSearchOpen(false);
-    const track = (await settle(picked, 0)) ?? picked; // no time to wait: resolved, else the preview
     try {
       const start = clampStart(startSec, track.durationSec, snippet);
       const landed = await submitSong(room, me.id, track, start, draft, { auto: true });
@@ -566,13 +561,9 @@ export default function SubmissionPhase({ room, me, players, submissions, isHost
                           </p>
                         ) : failed ? (
                           <p className="text-xs text-red-300" role="status">
-                            Couldn&apos;t find a playable version of this one. Try another song!
+                            Couldn&apos;t find the full song. Pick another one!
                           </p>
-                        ) : (
-                          selected.source === "preview" && (
-                            <p className="text-xs text-white/55">Only a 30s preview of this one is available.</p>
-                          )
-                        )}
+                        ) : null}
                       </>
                     ) : (
                       <EmptyStep onSearch={() => setSearchOpen(true)} text="Pick a track first, then choose its best part." />

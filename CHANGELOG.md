@@ -23,7 +23,13 @@ Save stories as a video or a picture, a bigger stage on big monitors, and far fe
   - Players' hidden tabs stop polling and catch up when reopened. The host's tab keeps polling.
   - Each player holds 7 Realtime subscriptions instead of 12. Kicks, withdrawn songs and removed boards now send a small "refetch" broadcast (`roomSync.ts`) in place of the unfiltered delete listeners.
 
+- **Song matching** tries the free sources first: YouTube Music songs, then its videos, then `yt-search`. The YouTube Data API is searched only when all of them miss, and `MUSIC_YOUTUBE_SEARCH_ENABLED=false` turns that off.
+- **Full songs only:** if there's no full version, players are asked to pick another song instead of getting a 30-second preview. A preview is locked in only when the timer runs out mid-search. A failed lookup is retried once.
+
 ### Fixed
+- Covers, karaoke, remixes and songs by other artists no longer stand in for the picked song ("One Dance" played an 8-bit cover). The artist must be credited and the version must match.
+- Songs are matched and cached per version, so "Extended" or "Taylor's Version" can't return the original. Older cached matches are ignored.
+- Song search uses YouTube Music when iTunes is down or rate-limited, instead of showing demo songs.
 - The version badge on the landing page is now a stamp that's readable in both light and dark themes. It still reads its number from `package.json`.
 - The host re-reads the picks from the database before voting starts, so a song withdrawn at the last second no longer counts as locked in. A story missing from the host's copy is also checked there before it's skipped.
 
