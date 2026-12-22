@@ -1,5 +1,6 @@
 """
 Vercel Python function: GET /api/ytmusic?artist=...&title=...&dur=...
+                    also GET /api/ytmusic?q=...  (free-text search: {"results": [...]})
 
 Primary resolver for the music pipeline. Searches YouTube Music (unauthenticated)
 for clean "song" results and returns the best match plus candidates.
@@ -158,6 +159,18 @@ class handler(BaseHTTPRequestHandler):
                 _client = None
                 ok = False
             return self._send(200, {"warm": ok, "ms": round((time.perf_counter() - t0) * 1000)})
+
+        # Free-text song search (song search box fallback): raw "songs" results,
+        # YouTube Music's own ranking and typo tolerance, no scoring
+        query = (qs.get("q", [""])[0] or "").strip()[:100]
+        if query:
+            try:
+                raw = _get_client().search(query, filter="songs", limit=10)
+            except Exception as e:
+                _client = None
+                return self._send(502, {"error": "upstream_failed", "message": str(e)[:300]})
+            results = [_normalize(i) for i in (raw or []) if i.get("videoId")][:10]
+            return self._send(200, {"results": results}, cache="public, s-maxage=3600")
 
         artist = (qs.get("artist", [""])[0] or "").strip()[:200]
         title = (qs.get("title", [""])[0] or "").strip()[:200]

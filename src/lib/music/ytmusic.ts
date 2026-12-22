@@ -127,3 +127,45 @@ export async function resolveWithYtMusic(target: TargetTrack, signal?: AbortSign
       })),
   };
 }
+
+export interface YtMusicSong {
+  videoId: string;
+  title: string;
+  artist: string;
+  album: string | null;
+  durationSec: number;
+  thumbnail: string | null;
+  explicit: boolean;
+}
+
+/** Search box fallback: well under the overlay's patience, cold starts just miss */
+const SEARCH_TIMEOUT_MS = 2500;
+
+/**
+ * Free-text "songs" search (GET /api/ytmusic?q=). Used by song search only
+ * when iTunes comes up short. Throws on timeout or upstream failure.
+ */
+export async function searchYtMusic(query: string, signal?: AbortSignal): Promise<YtMusicSong[]> {
+  const endpoint = ytMusicEndpoint();
+  if (!endpoint) return [];
+  const url = new URL(endpoint);
+  url.searchParams.set("q", query);
+  const res = await fetch(url, {
+    headers: requestHeaders(),
+    signal: withDeadline(signal, SEARCH_TIMEOUT_MS),
+    cache: "no-store",
+  });
+  if (!res.ok) throw new YtMusicHttpError(res.status);
+  const j = (await res.json()) as { results?: (RawCandidate & { explicit?: boolean })[] };
+  return (j.results ?? [])
+    .filter((c): c is RawCandidate & { videoId: string; explicit?: boolean } => Boolean(c.videoId))
+    .map((c) => ({
+      videoId: c.videoId,
+      title: c.title ?? "",
+      artist: c.artist ?? "",
+      album: c.album ?? null,
+      durationSec: c.durationSec ?? 0,
+      thumbnail: c.thumbnail ?? null,
+      explicit: Boolean(c.explicit),
+    }));
+}

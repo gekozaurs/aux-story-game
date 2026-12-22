@@ -1,12 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { MOCK_TRACKS } from "@/lib/mock";
-import { searchSongs } from "@/lib/music/itunes";
+import { searchSongs } from "@/lib/music/search";
 import type { TrackResult } from "@/types/game";
 
 /**
- * Song search: iTunes catalog (no key, no quota), with an artist-catalog fallback
- * for songs its search index misses (see searchSongs). Results carry no YouTube id
- * yet (videoId = ""); the picked track goes through /api/music/resolve.
+ * Song search: iTunes catalog first (no key, no quota). When it comes up short,
+ * iTunes retries and then YouTube Music fill in (see searchSongs). Never the
+ * YouTube Data API.
+ *
+ * iTunes hits carry no YouTube id yet (videoId = ""); the picked track goes
+ * through /api/music/resolve. YouTube Music hits already have their video
+ * (source "youtube"), so they play directly, with no preview and no itunesId.
  * Mock tracks are returned only if iTunes itself fails.
  */
 export async function GET(req: NextRequest) {
@@ -17,9 +21,9 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const tracks = await searchSongs(q, { limit: 15 });
-    const results: TrackResult[] = tracks.map((t) => ({
-      videoId: "",
+    const { hits, steps } = await searchSongs(q, { limit: 15 });
+    const results: TrackResult[] = hits.map((t) => ({
+      videoId: t.source === "ytmusic" ? t.videoId : "",
       title: t.title,
       artist: t.artist,
       thumbnail: t.artwork,
@@ -28,10 +32,17 @@ export async function GET(req: NextRequest) {
       itunesId: t.itunesId,
       previewUrl: t.previewUrl,
       explicit: t.explicit,
+      ...(t.source === "ytmusic" ? { source: "youtube" as const, altVideoIds: [] } : {}),
     }));
     return NextResponse.json(
       { mock: false, results },
-      { headers: { "Cache-Control": "public, s-maxage=3600, stale-while-revalidate=86400" } }
+      {
+        headers: {
+          "Cache-Control": "public, s-maxage=3600, stale-while-revalidate=86400",
+          // Which steps ran (itunes, retry, artist, ytmusic): "itunes" alone is the fast path
+          "X-Search-Path": steps.join(","),
+        },
+      }
     );
   } catch (e) {
     // iTunes down or timed out: keep the game playable with known-good tracks

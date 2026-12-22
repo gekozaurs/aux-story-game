@@ -2,6 +2,17 @@
 
 All notable changes to Aux Stories. Versions follow [Semantic Versioning](https://semver.org/); the current version lives in `package.json` and is shown in the title screen footer.
 
+## [0.3.2] - 2026-12-22 · Beta 3 hotfix
+
+Song search is more forgiving.
+
+### Changed
+- **Forgiving search** (`src/lib/music/search.ts`): when the first iTunes search has no result that names every word, it retries without the last word and checks the catalog of any artist named in the query. That artist name can be half-typed. Results are scored locally, so prefixes and 1–2 letter typos still put the right song first. Searches that already match still make a single iTunes call.
+- **YouTube Music fallback:** if iTunes still comes up short, search asks YouTube Music through `api/ytmusic.py?q=` (free, no quota). This catches typos and songs missing from iTunes. These results play their YouTube video directly, with no 30-second preview. The YouTube Data API is never used for search.
+
+### Added
+- `X-Search-Path` response header on `/api/music/search` showing which steps ran (`itunes`, `retry`, `artist`, `ytmusic`).
+
 ## [0.3.1] - 2026-12-22 · Beta 3 hotfix
 
 ### Fixed
