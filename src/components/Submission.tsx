@@ -9,6 +9,7 @@ import {
   STICKER_PRESETS,
   lookOf,
   type Player,
+  type ResolveResult,
   type Room,
   type StoryLook,
   type Submission,
@@ -18,12 +19,12 @@ import type { StoryEditor } from "./StoryCard";
 import { advanceFromSubmission, submitSong, toggleSkipVote, withdrawSong } from "@/lib/actions";
 import { fmtTime, skipThreshold } from "@/lib/utils";
 import { toast } from "sonner";
-import StoryPlayer from "./StoryPlayer";
+import StoryPlayer, { playerTrackOf, type PlayerTrack } from "./StoryPlayer";
 import Scrubber from "./Scrubber";
 import Timer from "./Timer";
 import MagneticButton from "./game/MagneticButton";
 import ReadyDeck from "./game/ReadyDeck";
-import SongSearchOverlay from "./game/SongSearchOverlay";
+import SongSearchOverlay, { trackId } from "./game/SongSearchOverlay";
 
 interface Props {
   room: Room;
@@ -40,7 +41,56 @@ const STEPS: { key: Step; label: string; icon: typeof Music2 }[] = [
   { key: "look", label: "Look", icon: Sparkles },
 ];
 
-const durOf = (t: TrackResult) => (t.durationSec > 0 ? t.durationSec : 240);
+/** Lock-in waits this long for the YouTube match, then settles for the 30s preview */
+const RESOLVE_WAIT_MS = 6000;
+const PREVIEW_SEC = 30;
+
+/** Has something to play: a YouTube id, or (source "preview") a preview clip */
+const isPlayable = (t: TrackResult) => (t.source === "preview" ? Boolean(t.previewUrl) : Boolean(t.videoId));
+
+/** Keep the cut inside the song */
+const clampStart = (s: number, dur: number, snippet: number) => Math.max(0, Math.min(s, Math.max(0, dur - snippet)));
+
+/** The catalog hit as its labeled iTunes 30s preview, if it has one */
+const asPreview = (t: TrackResult): TrackResult | null =>
+  t.previewUrl ? { ...t, source: "preview", videoId: "", altVideoIds: [], durationSec: PREVIEW_SEC } : null;
+
+/** Find something playable for a catalog hit (YouTube match, else its preview). null = nothing / aborted */
+async function resolveTrack(t: TrackResult, signal: AbortSignal): Promise<TrackResult | null> {
+  const qs = new URLSearchParams({ artist: t.artist, title: t.title });
+  if (t.durationSec > 0) qs.set("dur", String(t.durationSec));
+  if (t.itunesId) qs.set("itunesId", String(t.itunesId));
+  try {
+    const r = await fetch(`/api/music/resolve?${qs}`, { signal });
+    if (!r.ok) return null;
+    const j = (await r.json()) as ResolveResult;
+    const itunesId = t.itunesId ?? j.itunesId;
+    if (j.source === "youtube" && j.videoId) {
+      return {
+        ...t,
+        source: "youtube",
+        videoId: j.videoId,
+        altVideoIds: j.altVideoIds ?? [],
+        durationSec: j.durationSec > 0 ? j.durationSec : t.durationSec,
+        itunesId,
+      };
+    }
+    if (j.source === "preview" && j.previewUrl) {
+      return {
+        ...t,
+        source: "preview",
+        videoId: "",
+        previewUrl: j.previewUrl,
+        altVideoIds: [],
+        durationSec: j.durationSec > 0 ? j.durationSec : PREVIEW_SEC,
+        itunesId,
+      };
+    }
+    return null;
+  } catch {
+    return null; // aborted or offline
+  }
+}
 
 /** Picking a song places no sticker: the player adds one on the Look step */
 const NO_STICKER_LOOK: StoryLook = { ...DEFAULT_LOOK, sticker: "none" };
@@ -97,14 +147,52 @@ export default function SubmissionPhase({ room, me, players, submissions, isHost
   const tabsId = useId();
 
   const closeSearch = () => setSearchOpen(false);
+
+  /** The picked song's /api/music/resolve call; `done` settles to the playable track (or null) */
+  const resolving = useRef<{ id: string; ctrl: AbortController; done: Promise<TrackResult | null> } | null>(null);
+  useEffect(() => () => resolving.current?.ctrl.abort(), []);
+
   const pick = (t: TrackResult) => {
-      setSelected(t);
-      const maxStart = Math.max(0, durOf(t) - snippet);
-      const s = Math.min(maxStart, Math.round(durOf(t) * 0.3));
-      setStartSec(s);
-      setPreviewStart(s);
-      setSearchOpen(false);
-      setStep("cut"); // next step: choose the part of the song
+    resolving.current?.ctrl.abort();
+    resolving.current = null;
+    setSelected(t);
+    // Cut on the catalog length right away; corrected when the match lands
+    const s = clampStart(Math.round(t.durationSec * 0.3), t.durationSec, snippet);
+    setStartSec(s);
+    setPreviewStart(s);
+    setSearchOpen(false);
+    setStep("cut"); // next step: choose the part of the song
+    if (isPlayable(t)) return; // demo track: already has a YouTube id
+
+    const id = trackId(t);
+    const ctrl = new AbortController();
+    const done = resolveTrack(t, ctrl.signal).then((r) => {
+      if (r && !ctrl.signal.aborted && resolving.current?.id === id) {
+        setSelected((cur) => (cur && trackId(cur) === id ? r : cur));
+        setStartSec((v) => clampStart(v, r.durationSec, snippet));
+        setPreviewStart((v) => clampStart(v, r.durationSec, snippet));
+      }
+      return r;
+    });
+    resolving.current = { id, ctrl, done };
+  };
+
+  /** A playable version of `t`: as is, else the resolve (waiting up to waitMs), else its 30s preview */
+  const settle = async (t: TrackResult, waitMs: number): Promise<TrackResult | null> => {
+    if (isPlayable(t)) return t;
+    const pending = resolving.current;
+    if (pending && waitMs > 0 && pending.id === trackId(t)) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const r = await Promise.race([
+        pending.done,
+        new Promise<null>((res) => {
+          timer = setTimeout(() => res(null), waitMs);
+        }),
+      ]);
+      clearTimeout(timer);
+      if (r) return r;
+    }
+    return asPreview(t);
   };
 
   const run = async (fn: () => Promise<unknown>, success?: string) => {
@@ -131,18 +219,32 @@ export default function SubmissionPhase({ room, me, players, submissions, isHost
   const autoFiredKey = useRef("");
   const [autoLocking, setAutoLocking] = useState(false);
 
+  // Latest values for a lock-in that waited on the resolve
+  const latestLock = useRef({ periodKey, startSec, draft });
+  useEffect(() => {
+    latestLock.current = { periodKey, startSec, draft };
+  });
+
   const lockIn = async () => {
     if (!selected || inFlight.current) return;
     inFlight.current = "manual";
     const key = periodKey;
+    const picked = selected;
     await run(async () => {
       try {
-        await submitSong(room, me.id, selected, startSec, draft);
+        const track = await settle(picked, RESOLVE_WAIT_MS);
+        if (!track) throw new Error("Couldn't find a playable version of this song. Try another one!");
+        if (latestLock.current.periodKey !== key) throw new Error("Too late, the round moved on.");
+        const start = clampStart(latestLock.current.startSec, track.durationSec, snippet);
+        await submitSong(room, me.id, track, start, latestLock.current.draft);
         lockedKey.current = key;
+        toast.success(track.source === "preview" ? "Locked in 🔒 · 30s preview" : "Locked in 🔒", {
+          id: "submission",
+        });
       } finally {
         inFlight.current = null;
       }
-    }, "Locked in 🔒");
+    });
   };
 
   const changeSong = () =>
@@ -156,18 +258,21 @@ export default function SubmissionPhase({ room, me, players, submissions, isHost
   const autoLock = useEffectEvent(async (key: string) => {
     if (autoFiredKey.current === key || key !== periodKey) return;
     autoFiredKey.current = key;
-    const track = selected;
+    const picked = selected;
     // Never opened a song, already locked in, or a manual lock-in is landing
-    if (!track || mine || inFlight.current || lockedKey.current === key) return;
+    if (!picked || mine || inFlight.current || lockedKey.current === key) return;
     if (room.phase !== "SUBMISSION") return;
     inFlight.current = "auto";
     setAutoLocking(true);
     setSearchOpen(false);
+    const track = (await settle(picked, 0)) ?? picked; // no time to wait: resolved, else the preview
     try {
-      const landed = await submitSong(room, me.id, track, startSec, draft, { auto: true });
+      const start = clampStart(startSec, track.durationSec, snippet);
+      const landed = await submitSong(room, me.id, track, start, draft, { auto: true });
       if (landed) {
         lockedKey.current = key;
-        toast.success(`Time's up — locked in ${track.title}`, { id: "submission" });
+        const note = track.source === "preview" ? " (30s preview)" : "";
+        toast.success(`Time's up — locked in ${track.title}${note}`, { id: "submission" });
       }
     } catch (e) {
       toast.error(`Time's up — couldn't lock in ${track.title}: ${(e as Error).message}`, { id: "submission" });
@@ -205,15 +310,25 @@ export default function SubmissionPhase({ room, me, players, submissions, isHost
   const iVotedSkip = skipVoters.includes(me.id);
   const skipNeeded = skipThreshold(active.length);
 
-  const storyTrack = useMemo(
+  const storyTrack = useMemo<PlayerTrack | null>(
     () =>
       mine
-        ? { videoId: mine.video_id, title: mine.title, artist: mine.artist, thumbnail: mine.thumbnail }
+        ? playerTrackOf(mine)
         : selected
-        ? { videoId: selected.videoId, title: selected.title, artist: selected.artist, thumbnail: selected.thumbnail }
+        ? {
+            videoId: selected.videoId,
+            title: selected.title,
+            artist: selected.artist,
+            thumbnail: selected.thumbnail,
+            source: selected.source,
+            previewUrl: selected.source === "preview" ? selected.previewUrl : null,
+            alts: selected.altVideoIds,
+            itunesId: selected.itunesId,
+          }
         : null,
     [mine, selected]
   );
+  const finding = Boolean(selected && !isPlayable(selected));
 
   const stickerMoved = look.x !== null || look.y !== null || look.scale !== 1 || look.rotation !== 0;
   const stickerOn = look.sticker !== "none";
@@ -404,17 +519,28 @@ export default function SubmissionPhase({ room, me, players, submissions, isHost
 
                   {step === "cut" &&
                     (selected ? (
-                      <Scrubber
-                        duration={durOf(selected)}
-                        snippetSec={snippet}
-                        startSec={startSec}
-                        seed={selected.videoId}
-                        onChange={setStartSec}
-                        onCommit={(v) => {
-                          setStartSec(v);
-                          setPreviewStart(v);
-                        }}
-                      />
+                      <>
+                        <Scrubber
+                          duration={selected.durationSec}
+                          snippetSec={snippet}
+                          startSec={startSec}
+                          seed={trackId(selected)}
+                          onChange={setStartSec}
+                          onCommit={(v) => {
+                            setStartSec(v);
+                            setPreviewStart(v);
+                          }}
+                        />
+                        {finding ? (
+                          <p className="flex items-center gap-1.5 text-xs text-white/55">
+                            <Loader2 size={12} className="animate-spin" aria-hidden /> Finding the full song…
+                          </p>
+                        ) : (
+                          selected.source === "preview" && (
+                            <p className="text-xs text-white/55">Only a 30s preview of this one is available.</p>
+                          )
+                        )}
+                      </>
                     ) : (
                       <EmptyStep onSearch={() => setSearchOpen(true)} text="Pick a track first, then choose its best part." />
                     ))}
@@ -498,7 +624,7 @@ export default function SubmissionPhase({ room, me, players, submissions, isHost
                 ) : (
                   <Lock size={20} aria-hidden />
                 )}
-                {autoLocking ? "Time's up…" : "Lock in"}
+                {autoLocking ? "Time's up…" : busy && finding ? "Finding song…" : "Lock in"}
               </MagneticButton>
             </motion.div>
           )}
@@ -521,7 +647,7 @@ export default function SubmissionPhase({ room, me, players, submissions, isHost
         open={searchOpen}
         onClose={closeSearch}
         onPick={pick}
-        selectedId={selected?.videoId ?? null}
+        selectedId={selected ? trackId(selected) : null}
       />
     </div>
   );

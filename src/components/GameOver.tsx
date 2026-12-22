@@ -8,7 +8,7 @@ import { lookOf, type Player, type Rating, type Room, type Submission } from "@/
 import { playAgain } from "@/lib/actions";
 import { computeResults, type Standing } from "@/lib/stats";
 import { initials } from "@/lib/utils";
-import StoryPlayer from "./StoryPlayer";
+import StoryPlayer, { playerTrackOf } from "./StoryPlayer";
 import RoundWinners from "./RoundWinners";
 import MagneticButton from "./game/MagneticButton";
 
@@ -228,12 +228,7 @@ export default function GameOver({ room, me, players, submissions, ratings, isHo
           <div className="stage flex flex-col items-center">
             <StoryPlayer
               imageUrl={current.sub.image_url}
-              track={{
-                videoId: current.sub.video_id,
-                title: current.sub.title,
-                artist: current.sub.artist,
-                thumbnail: current.sub.thumbnail,
-              }}
+              track={playerTrackOf(current.sub)}
               startSec={current.sub.start_sec}
               snippetSec={room.settings.snippetSeconds}
               label={`${current.owner?.name ?? "Player"}'s Story`}

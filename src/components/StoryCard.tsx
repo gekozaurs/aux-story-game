@@ -2,7 +2,7 @@
 
 import { memo, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Heart, MoreHorizontal, Pause, Play, RotateCcw, Send, User, Volume2, X } from "lucide-react";
+import { ArrowUpRight, Heart, MoreHorizontal, Pause, Play, RotateCcw, Send, User, Volume2, X } from "lucide-react";
 import MusicSticker from "./MusicSticker";
 import StoryImage from "./StoryImage";
 import MagneticButton from "./game/MagneticButton";
@@ -14,6 +14,7 @@ import {
   filterCss,
   stickerHome,
   type StoryLook,
+  type TrackSource,
 } from "@/types/game";
 
 /** Stickers are laid out at this frame width, then scaled to the real card */
@@ -44,7 +45,14 @@ export interface StoryEditor {
 
 interface Props {
   imageUrl: string | null;
-  track: { title: string; artist: string; thumbnail: string } | null;
+  track: {
+    title: string;
+    artist: string;
+    thumbnail: string;
+    /** "preview" = an iTunes 30s clip: labeled, with a link to the full song */
+    source?: TrackSource;
+    itunesId?: number | null;
+  } | null;
   label: string;
   sublabel?: string;
   segments: number;
@@ -80,6 +88,13 @@ const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n
 const deg = (rad: number) => (rad * 180) / Math.PI;
 const dist = (a: Pt, b: Pt) => Math.hypot(a.x - b.x, a.y - b.y);
 const angle = (a: Pt, b: Pt) => deg(Math.atan2(b.y - a.y, b.x - a.x));
+
+/** The full song on Apple Music (by catalog id, else a search) */
+function appleMusicUrl(t: { title: string; artist: string; itunesId?: number | null }) {
+  return t.itunesId
+    ? `https://music.apple.com/song/${t.itunesId}`
+    : `https://music.apple.com/search?term=${encodeURIComponent(`${t.artist} ${t.title}`)}`;
+}
 
 /** Tells the custom cursor a sticker gesture is in progress (html[data-gesturing]) */
 function setGesturing(on: boolean) {
@@ -464,6 +479,22 @@ function StoryCard({
           <X size={19} aria-hidden className="mr-1 opacity-80" />
         </div>
       </div>
+
+      {/* 30s preview: say so, and point to the full song */}
+      {track?.source === "preview" && (
+        <div className="absolute left-3 top-[4.25rem] z-20 flex items-center gap-1.5 text-[11px] font-semibold">
+          <span className="glass-float pointer-events-none rounded-full px-2.5 py-1 text-white/85">30s preview</span>
+          <a
+            href={appleMusicUrl(track)}
+            target="_blank"
+            rel="noopener noreferrer"
+            onPointerDown={(e) => e.stopPropagation()}
+            className="glass-float flex items-center gap-0.5 rounded-full px-2.5 py-1 text-white/85 underline-offset-2 hover:text-white hover:underline"
+          >
+            Listen on Apple Music <ArrowUpRight size={12} aria-hidden />
+          </a>
+        </div>
+      )}
 
       {/* Snap guides (shown by paint() while dragging) */}
       {editor && (

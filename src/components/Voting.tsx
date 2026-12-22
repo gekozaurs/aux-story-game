@@ -7,7 +7,7 @@ import { lookOf, type Player, type Rating, type Room, type Submission } from "@/
 import { advanceStory, rateStory } from "@/lib/actions";
 import { useReactions } from "@/hooks/useReactions";
 import { toast } from "sonner";
-import StoryPlayer, { type PlayerTrack } from "./StoryPlayer";
+import StoryPlayer, { playerTrackOf, type PlayerTrack } from "./StoryPlayer";
 import HeartRating from "./HeartRating";
 import { FloatingReactions, ReactionBar } from "./Reactions";
 import MagneticButton from "./game/MagneticButton";
@@ -54,13 +54,7 @@ export default function Voting({ room, me, players, submissions, ratings, isHost
     img.src = nextImage;
   }, [nextImage]);
 
-  const track = useMemo<PlayerTrack | null>(
-    () =>
-      current
-        ? { videoId: current.video_id, title: current.title, artist: current.artist, thumbnail: current.thumbnail }
-        : null,
-    [current]
-  );
+  const track = useMemo<PlayerTrack | null>(() => (current ? playerTrackOf(current) : null), [current]);
   const look = useMemo(() => (current ? lookOf(current) : undefined), [current]);
   const overlay = useMemo(() => <FloatingReactions layerRef={layerRef} />, [layerRef]);
 

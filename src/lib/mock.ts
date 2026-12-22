@@ -2,8 +2,8 @@ import type { TrackResult } from "@/types/game";
 
 const yt = (id: string) => `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
 
-/** Fallback tracks (used when YOUTUBE_API_KEY is not set). Real, public video IDs. */
-export const MOCK_TRACKS: TrackResult[] = [
+/** Fallback tracks, used only when the iTunes search itself fails. Real, public video IDs. */
+export const MOCK_TRACKS: TrackResult[] = ([
   { videoId: "fJ9rUzIMcZQ", title: "Bohemian Rhapsody", artist: "Queen", durationSec: 359, thumbnail: yt("fJ9rUzIMcZQ") },
   { videoId: "JGwWNGJdvx8", title: "Shape of You", artist: "Ed Sheeran", durationSec: 264, thumbnail: yt("JGwWNGJdvx8") },
   { videoId: "RgKAFK5djSk", title: "See You Again", artist: "Wiz Khalifa ft. Charlie Puth", durationSec: 237, thumbnail: yt("RgKAFK5djSk") },
@@ -16,7 +16,7 @@ export const MOCK_TRACKS: TrackResult[] = [
   { videoId: "CevxZvSJLk8", title: "Roar", artist: "Katy Perry", durationSec: 270, thumbnail: yt("CevxZvSJLk8") },
   { videoId: "kJQP7kiw5Fk", title: "Despacito", artist: "Luis Fonsi ft. Daddy Yankee", durationSec: 282, thumbnail: yt("kJQP7kiw5Fk") },
   { videoId: "dQw4w9WgXcQ", title: "Never Gonna Give You Up", artist: "Rick Astley", durationSec: 213, thumbnail: yt("dQw4w9WgXcQ") },
-];
+] satisfies TrackResult[]).map((t) => ({ ...t, source: "youtube" as const, itunesId: null, previewUrl: null, altVideoIds: [] }));
 
 /**
  * Reliable vertical placeholder images (picsum.photos seeded, 9:16).

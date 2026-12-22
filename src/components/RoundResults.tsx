@@ -14,7 +14,7 @@ import {
 } from "@/types/game";
 import { nextRound, updateSettings } from "@/lib/actions";
 import { initials } from "@/lib/utils";
-import StoryPlayer from "./StoryPlayer";
+import StoryPlayer, { playerTrackOf } from "./StoryPlayer";
 import StoryThumb from "./StoryThumb";
 import MagneticButton from "./game/MagneticButton";
 import RoundCountdown, { useCountdown } from "./game/RoundCountdown";
@@ -189,12 +189,7 @@ export default function RoundResults({
               key={current.id}
               autoPlay
               imageUrl={current.image_url ?? room.image_url}
-              track={{
-                videoId: current.video_id,
-                title: current.title,
-                artist: current.artist,
-                thumbnail: current.thumbnail,
-              }}
+              track={playerTrackOf(current)}
               startSec={current.start_sec}
               snippetSec={room.settings.snippetSeconds}
               label={storyLabel(current)}

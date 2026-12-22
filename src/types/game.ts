@@ -202,6 +202,13 @@ export interface Submission {
   sticker_scale: number;
   sticker_rotation: number;
   filter: FilterKey;
+  /** Where the audio comes from: a YouTube video, or a labeled iTunes 30s preview */
+  source: TrackSource;
+  /** iTunes 30s clip, when source = "preview" (video_id is "" then) */
+  preview_url: string | null;
+  /** Backup YouTube ids if video_id won't play */
+  alt_video_ids: string[];
+  itunes_id: number | null;
 }
 
 export interface Rating {
@@ -240,10 +247,51 @@ export interface HistoryEntry {
   snippet_seconds: number;
 }
 
+export type TrackSource = "youtube" | "preview";
+
 export interface TrackResult {
+  /**
+   * YouTube video id. Empty for catalog (iTunes) search hits until
+   * /api/music/resolve fills it in.
+   */
   videoId: string;
   title: string;
   artist: string;
   thumbnail: string;
   durationSec: number;
+  album?: string | null;
+  itunesId?: number | null;
+  /** iTunes 30s preview (last-resort audio) */
+  previewUrl?: string | null;
+  explicit?: boolean;
+  /** Set once resolved: "youtube" plays videoId, "preview" plays previewUrl */
+  source?: TrackSource;
+  altVideoIds?: string[];
 }
+
+/** Response of GET /api/music/resolve */
+export type ResolveResult =
+  | {
+      source: "youtube";
+      videoId: string;
+      altVideoIds: string[];
+      resolver: "cache" | "ytmusic" | "youtube_api" | "yt_search";
+      title: string;
+      artist: string;
+      durationSec: number;
+      thumbnail: string;
+      itunesId: number | null;
+    }
+  | {
+      source: "preview";
+      previewUrl: string;
+      /** Always shown to players so a 30s clip isn't mistaken for the full song */
+      label: string;
+      resolver: "itunes";
+      title: string;
+      artist: string;
+      /** Length of the preview clip, not the song */
+      durationSec: number;
+      thumbnail: string;
+      itunesId: number | null;
+    };

@@ -8,6 +8,9 @@ import type { TrackResult } from "@/types/game";
 import { fmtTime } from "@/lib/utils";
 import { useMounted } from "./useMounted";
 
+/** Stable id of a search hit: its iTunes id (catalog), else its YouTube id (demo tracks) */
+export const trackId = (t: TrackResult) => (t.itunesId ? `it:${t.itunesId}` : `yt:${t.videoId}`);
+
 interface Props {
   open: boolean;
   onClose: () => void;
@@ -28,26 +31,36 @@ function SongSearchOverlay({ open, onClose, onPick, selectedId }: Props) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<TrackResult[]>([]);
   const [isMock, setIsMock] = useState(false);
+  const [offline, setOffline] = useState(false);
   const [searching, setSearching] = useState(false);
 
-  // Debounced search (first load fetches the default suggestions)
+  // Debounced search (the catalog needs at least 2 characters)
   useEffect(() => {
     const ctrl = new AbortController();
+    const q = query.trim();
     const t = setTimeout(
       async () => {
+        if (q.length < 2) {
+          setResults([]);
+          setIsMock(false);
+          setOffline(false);
+          return;
+        }
         setSearching(true);
         try {
-          const r = await fetch(`/api/music/search?q=${encodeURIComponent(query)}`, { signal: ctrl.signal });
+          const r = await fetch(`/api/music/search?q=${encodeURIComponent(q)}`, { signal: ctrl.signal });
           const j = await r.json();
           setResults(j.results ?? []);
           setIsMock(Boolean(j.mock));
+          setOffline(false);
         } catch {
-          /* aborted or offline */
+          // Aborted (a newer query is on its way) or no connection
+          if (!ctrl.signal.aborted) setOffline(true);
         } finally {
           if (!ctrl.signal.aborted) setSearching(false);
         }
       },
-      query ? 350 : 0
+      q ? 350 : 0
     );
     return () => {
       clearTimeout(t);
@@ -83,6 +96,7 @@ function SongSearchOverlay({ open, onClose, onPick, selectedId }: Props) {
           results={results}
           searching={searching}
           isMock={isMock}
+          offline={offline}
           selectedId={selectedId}
           onClose={onClose}
           onPick={onPick}
@@ -99,6 +113,7 @@ function Panel({
   results,
   searching,
   isMock,
+  offline,
   selectedId,
   onClose,
   onPick,
@@ -108,6 +123,7 @@ function Panel({
   results: TrackResult[];
   searching: boolean;
   isMock: boolean;
+  offline: boolean;
   selectedId: string | null;
   onClose: () => void;
   onPick: (t: TrackResult) => void;
@@ -168,8 +184,14 @@ function Panel({
             <Loader2 size={20} className="absolute right-4 top-1/2 -translate-y-1/2 animate-spin text-white/60" aria-hidden />
           )}
         </form>
-        {isMock && (
-          <p className="mt-2 text-xs text-white/50">Showing demo tracks. Add a YOUTUBE_API_KEY to search any song.</p>
+        {offline ? (
+          <p className="mt-2 text-xs text-white/50">Can&apos;t reach song search. Check your connection and try again.</p>
+        ) : (
+          isMock && (
+            <p className="mt-2 text-xs text-white/50">
+              Song search is having a moment, so here are a few demo tracks. Try again shortly for any song.
+            </p>
+          )
         )}
       </motion.div>
 
@@ -179,15 +201,16 @@ function Panel({
       >
         {results.length === 0 && !searching ? (
           <p className="py-16 text-center font-display text-2xl uppercase text-white/40">
-            {query ? "Nothing found. Try another name." : "Type to search any song."}
+            {query.trim().length >= 2 && !offline ? "Nothing found. Try another name." : "Type to search any song."}
           </p>
         ) : (
           <ul className="grid gap-3 pb-4 sm:grid-cols-2" aria-busy={searching}>
             {results.map((t, i) => {
-              const on = selectedId === t.videoId;
+              const id = trackId(t);
+              const on = selectedId === id;
               return (
                 <motion.li
-                  key={t.videoId}
+                  key={id}
                   initial={{ opacity: 0, y: 24, rotate: i % 2 ? 1.5 : -1.5 }}
                   animate={{ opacity: 1, y: 0, rotate: 0 }}
                   transition={{ type: "spring", bounce: 0.3, duration: 0.45, delay: Math.min(i, 10) * 0.035 }}

@@ -45,10 +45,15 @@ export interface SnippetHandle {
 const BLOCKED_MS = 1500;
 /** Still not playing this long after asking: treat as stuck and offer the tap */
 const STUCK_MS = 5000;
+/** YouTube error codes that mean "this video won't play here" (removed,
+ *  private, or embedding disabled): worth trying a backup id */
+const UNPLAYABLE_CODES = new Set([100, 101, 150]);
 
 interface Props {
   ref?: React.Ref<SnippetHandle>;
   videoId: string | null;
+  /** Backup ids, tried in order when videoId can't be embedded */
+  altVideoIds?: string[];
   startSec: number;
   snippetSec: number;
   playing: boolean;
@@ -60,6 +65,7 @@ interface Props {
   onElapsed?: (sec: number) => void;
   /** Browser refused to autoplay: parent should show "Tap to Play" */
   onBlocked?: () => void;
+  /** Nothing left to try: not the video, nor any of the backups */
   onError?: () => void;
   /** True only while YouTube reports it is actually playing (not buffering,
    *  cued, paused or blocked). Drives the sticker's spin / equalizer. */
@@ -72,7 +78,8 @@ interface Props {
  */
 function YouTubeSnippet({
   ref,
-  videoId,
+  videoId: baseId,
+  altVideoIds,
   startSec,
   snippetSec,
   playing,
@@ -88,6 +95,11 @@ function YouTubeSnippet({
   const playerRef = useRef<any>(null);
   const loadedKey = useRef("");
   const [ready, setReady] = useState(false);
+  // Which of [baseId, ...altVideoIds] is playing; back to the first on a new song
+  const [alt, setAlt] = useState({ base: "", i: 0 });
+  const ids = baseId ? [baseId, ...(altVideoIds ?? []).filter((id) => id && id !== baseId)] : [];
+  const altIndex = baseId && alt.base === baseId ? Math.min(alt.i, ids.length - 1) : 0;
+  const videoId = ids[altIndex] ?? null;
   const key = videoId ? `${videoId}:${startSec}` : "";
   const latest = useRef({
     videoId,
@@ -100,10 +112,27 @@ function YouTubeSnippet({
     onBlocked,
     onError,
     onAudible,
+    baseId,
+    altIndex,
+    idCount: ids.length,
   });
 
   useEffect(() => {
-    latest.current = { videoId, key, muted, volume, startSec, snippetSec, onElapsed, onBlocked, onError, onAudible };
+    latest.current = {
+      videoId,
+      key,
+      muted,
+      volume,
+      startSec,
+      snippetSec,
+      onElapsed,
+      onBlocked,
+      onError,
+      onAudible,
+      baseId,
+      altIndex,
+      idCount: ids.length,
+    };
   });
 
   // Synchronous play for gesture handlers (see SnippetHandle.kick)
@@ -194,7 +223,14 @@ function YouTubeSnippet({
               playerRef.current?.playVideo();
             }
           },
-          onError: () => latest.current.onError?.(),
+          onError: (e: any) => {
+            const { baseId: b, altIndex: i, idCount } = latest.current;
+            if (b && UNPLAYABLE_CODES.has(Number(e?.data)) && i + 1 < idCount) {
+              setAlt({ base: b, i: i + 1 }); // the play effect loads the backup
+              return;
+            }
+            latest.current.onError?.();
+          },
         },
       });
     });

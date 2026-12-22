@@ -5,11 +5,12 @@ import { AnimatePresence, motion } from "framer-motion";
 import { Volume2 } from "lucide-react";
 import StoryCard, { type StoryEditor } from "./StoryCard";
 import YouTubeSnippet, { type SnippetHandle } from "./YouTubeSnippet";
+import PreviewSnippet from "./PreviewSnippet";
 import VolumeControl from "./VolumeControl";
 import TiltCard from "./game/TiltCard";
 import { useVolume } from "@/lib/volume";
 import { isAudioUnlocked, markAudioUnlocked, registerAudioPlayer } from "@/hooks/useAudioUnlock";
-import type { StoryLook } from "@/types/game";
+import type { StoryLook, Submission, TrackSource } from "@/types/game";
 
 // Once the person has tapped anywhere on the page, later tracks can auto-play.
 // The global gesture listener + player registry live in useAudioUnlock.
@@ -19,6 +20,26 @@ export interface PlayerTrack {
   title: string;
   artist: string;
   thumbnail: string;
+  /** Default "youtube". "preview" plays previewUrl (an iTunes 30s clip) */
+  source?: TrackSource;
+  previewUrl?: string | null;
+  /** Backup YouTube ids, tried when videoId won't embed */
+  alts?: string[];
+  itunesId?: number | null;
+}
+
+/** The playable track of a locked-in submission */
+export function playerTrackOf(s: Submission): PlayerTrack {
+  return {
+    videoId: s.video_id,
+    title: s.title,
+    artist: s.artist,
+    thumbnail: s.thumbnail,
+    source: s.source ?? "youtube",
+    previewUrl: s.preview_url ?? null,
+    alts: s.alt_video_ids ?? [],
+    itunesId: s.itunes_id ?? null,
+  };
 }
 
 interface Props {
@@ -52,7 +73,7 @@ interface Props {
   transitionKey?: string;
 }
 
-/** StoryCard + the hidden YouTube player, wired together */
+/** StoryCard + the hidden audio (YouTube or 30s preview), wired together */
 function StoryPlayer({
   imageUrl,
   track,
@@ -68,7 +89,9 @@ function StoryPlayer({
   autoPlay = false,
   transitionKey,
 }: Props) {
-  const trackKey = track ? `${track.videoId}:${startSec}` : "";
+  const isPreview = track?.source === "preview";
+  const audioId = track ? (isPreview ? track.previewUrl ?? "" : track.videoId) : "";
+  const trackKey = track ? `${isPreview ? "p" : "y"}:${audioId}:${startSec}` : "";
   const key = `${transitionKey ?? ""}|${trackKey}`;
   const [prevKey, setPrevKey] = useState(key);
   const [prevTrackKey, setPrevTrackKey] = useState(trackKey);
@@ -100,10 +123,21 @@ function StoryPlayer({
   // The sticker spins / bounces only while sound is really coming out
   const stickerLive = playing && audible && !muted && volume > 0;
 
-  const showTap = Boolean(track) && !playing && !userPaused && !error;
-  const hasTrack = Boolean(track);
+  // A picked song can be waiting on /api/music/resolve: nothing to play yet
+  const hasTrack = Boolean(track) && Boolean(audioId);
+  const showTap = hasTrack && !playing && !userPaused && !error;
 
-  const snippet = useRef<SnippetHandle>(null);
+  // Both players stay mounted (the YouTube iframe is slow to rebuild); only
+  // the one matching the track's source gets a source and is kicked.
+  const ytSnippet = useRef<SnippetHandle>(null);
+  const previewSnippet = useRef<SnippetHandle>(null);
+  const previewRef = useRef(isPreview);
+  useEffect(() => {
+    previewRef.current = isPreview;
+  });
+  const snippet = useRef<SnippetHandle>({
+    kick: () => (previewRef.current ? previewSnippet : ytSnippet).current?.kick() ?? false,
+  });
 
   /** Every play path starts the iframe synchronously inside the tap (iOS
    *  needs that), then syncs React state. */
@@ -242,11 +276,26 @@ function StoryPlayer({
         )}
       </div>
       <YouTubeSnippet
-        ref={snippet}
-        videoId={track?.videoId ?? null}
+        ref={ytSnippet}
+        videoId={track && !isPreview ? track.videoId || null : null}
+        altVideoIds={track?.alts}
         startSec={startSec}
         snippetSec={snippetSec}
-        playing={playing}
+        playing={playing && !isPreview}
+        muted={muted}
+        volume={volume}
+        restartToken={restart}
+        onElapsed={setElapsed}
+        onBlocked={onBlocked}
+        onError={onError}
+        onAudible={onAudible}
+      />
+      <PreviewSnippet
+        ref={previewSnippet}
+        url={isPreview ? track?.previewUrl ?? null : null}
+        startSec={startSec}
+        snippetSec={snippetSec}
+        playing={playing && isPreview}
         muted={muted}
         volume={volume}
         restartToken={restart}

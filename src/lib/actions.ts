@@ -432,6 +432,10 @@ export async function submitSong(
 ): Promise<boolean> {
   const home = stickerHome(look.sticker);
   const clamp = (n: number) => Math.round(Math.min(100, Math.max(0, n)) * 10) / 10;
+  const source = track.source ?? "youtube";
+  if (source === "preview" ? !track.previewUrl : !track.videoId) {
+    throw new Error("That song isn't ready to play yet. Try again in a second.");
+  }
   if (opts.auto) {
     const { data, error } = await supabase
       .from("rooms")
@@ -450,7 +454,11 @@ export async function submitSong(
         room_code: room.code,
         round: room.round,
         player_id: playerId,
-        video_id: track.videoId,
+        video_id: source === "preview" ? "" : track.videoId,
+        source,
+        preview_url: source === "preview" ? track.previewUrl : null,
+        alt_video_ids: source === "preview" ? [] : (track.altVideoIds ?? []).slice(0, 10),
+        itunes_id: track.itunesId ?? null,
         title: track.title,
         artist: track.artist,
         thumbnail: track.thumbnail,
