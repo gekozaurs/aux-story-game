@@ -29,6 +29,7 @@
 - **Room chat:** a persistent text chat per room, with unread badges. It's available in every phase and kept for the life of the room
 - Story editor: Vinyl / Album / Pill / no sticker presets, free drag + pinch / rotate, snap guides, 7 photo filters
 - **Synchronized focus rating:** one story at a time, same order for everyone, live emoji reactions
+- **Save Story:** download the story on screen as a 1080×1920 MP4 (with the song's preview, a spinning vinyl and a moving progress bar) or a 2x PNG. If a video can't be made, you get the PNG
 - **Round complete:** winning story showcase (ties handled), host toggle for the hearts leaderboard, 6-second auto-advance with a host-only skip
 - Host can privately peek at the round winner and reveal it to everyone (without showing heart counts)
 - Game over: podium, full standings, superlatives (Hardest Critic, Biggest Glazer, Aux Royalty, …), every story with every rating
@@ -38,12 +39,14 @@
 - Title screen: live WebGL halftone scene with a giant scratchable record and a BPM-synced starburst, How to Play dialog
 - Custom vinyl cursor (mouse/trackpad only), magnetic buttons, 3D tilting story card, phase-transition wipes, lobby sticker flood
 - Story controls (volume, reactions) sit in a side rail beside the card on wide screens and stack under it on phones. The volume control is a draggable sticker slider; phones get a sound on/off toggle instead
+- Scales up on 1920px and wider monitors, with wider columns on 21:9
 
 ## Tech stack
 
 - [Next.js 16](https://nextjs.org) (App Router, Turbopack) + React 19 + TypeScript
 - [Supabase](https://supabase.com): Postgres, Realtime (room state, presence, broadcast reactions), Storage (uploads)
 - Tailwind CSS 4, Framer Motion, WebGL (title scene), YouTube IFrame API + HTML audio (playback), Sonner (toasts)
+- Story export, in the browser: [`modern-screenshot`](https://www.npmjs.com/package/modern-screenshot) (PNG) and [`mediabunny`](https://www.npmjs.com/package/mediabunny) (MP4 over WebCodecs)
 - Music: iTunes Search API (catalog + previews), a Python Vercel function using [`ytmusicapi`](https://github.com/sigma67/ytmusicapi) (`api/ytmusic.py`), [`yt-search`](https://www.npmjs.com/package/yt-search), and the YouTube Data API
 
 ## Getting started
@@ -53,6 +56,8 @@
 ```bash
 npm install
 ```
+
+Run it on every fresh clone, and again after pulling: story export needs the `modern-screenshot` and `mediabunny` packages.
 
 ### 2. Set up Supabase
 
@@ -94,6 +99,8 @@ npm run lint
 
 To test multiplayer locally, open the room in a second browser or a private window.
 
+Saving MP4s needs HTTPS or `localhost`, because browsers only allow video encoding there. A phone opening `next dev` over a plain `http://` LAN address gets a PNG instead; use a deployed preview URL to test video on phones.
+
 ## Deploying (Vercel)
 
 1. Import the repo at [vercel.com/new](https://vercel.com/new); the default Next.js settings work as-is.
@@ -110,16 +117,19 @@ src/
     api/music/search         Song search (iTunes catalog)
     api/music/resolve        Picked song → YouTube video id or iTunes preview (cached, hedged race)
     api/images/random        Photo pool (vibes, Pinterest, custom, stock)
+    api/images/proxy         Same-origin copy of photos, art and previews for story export (allowlisted hosts)
     api/boards/preview       Pinterest board preview for saved boards
   components/
     Lobby, Submission, Voting, RoundResults, GameOver   One per game phase
     StoryCard, StoryPlayer, MusicSticker, Scrubber      The story itself
     YouTubeSnippet, PreviewSnippet                     Playback: full song (YouTube) / 30s preview (HTML audio)
+    SaveStoryButton                                    Save the story as MP4 or PNG
     RoomChat, VolumeControl, Reactions                 Room chat, sticker volume slider, emoji reactions
     game/                    Shared game UI (cursor, backdrop, countdown, reveal …)
     title/                   Title scene and How to Play
   hooks/                     useRoom (realtime state), useHostAutomation, useHostFailover, useReactions, useRoomChat
   lib/                       actions (all database writes), stats, savedBoards, pinterest …
+  lib/exportStory.ts         Story export: PNG, with exportScene.ts and exportVideo.ts for MP4
   lib/music/                 itunes, ytmusic, ytSearch, youtube (resolver tiers), match, cache, timing
   lib/supabaseAdmin.ts       Service-role client (server only)
   types/game.ts              Shared types and defaults
@@ -173,6 +183,12 @@ Where the beta stops and what to fix before scaling past friend groups.
 - **Mobile viewport:** layout relies on `100dvh`/`svh` and `env(safe-area-inset-*)`. Floating browser bars (iOS Safari) and in-app browsers (Discord, Instagram) are the most likely places for clipping or overlap.
 - **Heavy visual effects:** the WebGL halftone scene, animated halftone backdrop, sticker flood and phase wipes always run (there's deliberately no reduced-motion fallback), which can drain battery or drop frames on low-end phones.
 - **Sync isn't frame-accurate:** everyone sees the same story at the same time (story order and index are shared), but each device loads its own player. Audio can drift by a second or two between players.
+
+### Story export
+
+- **Fixed 30-second audio:** videos of YouTube songs use Apple's preview, which may be a different part than the one heard in the game. Songs with no stored preview, including YouTube songs locked in before export was added, save as PNG.
+- **Browser support:** MP4 needs a browser that can encode H.264 and AAC. Firefox and Safari before 26 save a PNG instead. Safari also leaves soft shadows out of exports.
+- **Custom image links:** a photo whose host blocks cross-origin reads and isn't on the proxy's allowlist can't be saved, as MP4 or PNG.
 
 ### Codebase & Testing
 

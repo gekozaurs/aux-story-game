@@ -2,6 +2,32 @@
 
 All notable changes to Aux Stories. Versions follow [Semantic Versioning](https://semver.org/); the current version lives in `package.json` and is shown in the title screen footer.
 
+## [Unreleased] - 2026-12-23
+
+Save stories as a video or a picture, and a bigger stage on big monitors.
+
+> **Setup:** run `npm install`. Saving stories adds two packages, `modern-screenshot` and `mediabunny`.
+
+### Added
+- **Save Story:** download the story on screen from the rating page.
+  - **PNG:** the full-bleed 9:16 card at 2x (`modern-screenshot`).
+  - **MP4:** a 1080×1920 video (`mediabunny`) as long as the snippet, with the song's Apple preview as its sound and a 250ms fade-out. The vinyl spins at 3.2s a turn, and the Album card's progress bar and countdown move. Saving shows progress and can be cancelled.
+  - **PNG fallback:** the video is saved as a PNG, with a message saying why, when the browser can't encode it (Firefox, older Safari), the song has no preview, or its audio can't be fetched.
+- **Image and audio proxy** (`/api/images/proxy`): serves photos, cover art and song previews whose hosts block cross-origin reads, so they can be exported. HTTPS only, with a strict host allowlist that is checked again on every redirect to prevent SSRF, plus file type and size (20 MB) limits.
+
+### Changed
+- **YouTube songs keep their Apple preview link** when locked in, so new stories can be saved as MP4.
+- **Ultrawide scaling:** from 1920px up, type, spacing, controls and the story card grow together, held back by the screen height. 21:9 screens also get wider columns. The scaling lives in `globals.css`; `useRemScale.ts` covers the few sizes computed in JavaScript. Smaller screens are unchanged.
+
+### Fixed
+- The version badge on the landing page is now a stamp that's readable in both light and dark themes. It still reads its number from `package.json`.
+
+### Known limitations
+- Videos of YouTube songs use Apple's fixed 30-second preview, which may be a different part than the one heard in the game.
+- YouTube songs locked in before this update have no stored preview, so they save as PNG.
+- A story can't be saved at all if its photo comes from a host that blocks cross-origin reads and isn't on the proxy's allowlist (possible with custom image links).
+- Safari leaves soft shadows out of exports, and needs version 26 or later to save MP4s.
+
 ## [0.3.2] - 2026-12-22 · Beta 3 hotfix
 
 Song search is more forgiving.
