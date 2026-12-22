@@ -4,7 +4,7 @@ All notable changes to Aux Stories. Versions follow [Semantic Versioning](https:
 
 ## [Unreleased] - 2026-12-23
 
-Save stories as a video or a picture, and a bigger stage on big monitors.
+Save stories as a video or a picture, a bigger stage on big monitors, and far fewer database requests.
 
 > **Setup:** run `npm install`. Saving stories adds two packages, `modern-screenshot` and `mediabunny`.
 
@@ -18,9 +18,14 @@ Save stories as a video or a picture, and a bigger stage on big monitors.
 ### Changed
 - **YouTube songs keep their Apple preview link** when locked in, so new stories can be saved as MP4.
 - **Ultrawide scaling:** from 1920px up, type, spacing, controls and the story card grow together, held back by the screen height. 21:9 screens also get wider columns. The scaling lives in `globals.css`; `useRemScale.ts` covers the few sizes computed in JavaScript. Smaller screens are unchanged.
+- **Lighter Supabase sync** (`useRoom.ts`): about 60% fewer table reads per player in a live test. No database changes.
+  - The safety poll runs every 30s for players and 10s for the host (was 5s for everyone), and goes back to 5s while Realtime is down. Boards and images are only polled in the lobby.
+  - Players' hidden tabs stop polling and catch up when reopened. The host's tab keeps polling.
+  - Each player holds 7 Realtime subscriptions instead of 12. Kicks, withdrawn songs and removed boards now send a small "refetch" broadcast (`roomSync.ts`) in place of the unfiltered delete listeners.
 
 ### Fixed
 - The version badge on the landing page is now a stamp that's readable in both light and dark themes. It still reads its number from `package.json`.
+- The host re-reads the picks from the database before voting starts, so a song withdrawn at the last second no longer counts as locked in. A story missing from the host's copy is also checked there before it's skipped.
 
 ### Known limitations
 - Videos of YouTube songs use Apple's fixed 30-second preview, which may be a different part than the one heard in the game.
