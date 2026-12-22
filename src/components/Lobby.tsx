@@ -584,7 +584,9 @@ const PhotosCard = memo(function PhotosCard({
     let alive = true;
     const load = () => roomImageCount(room.code).then((n) => alive && setRoomTotal(n));
     void load();
-    const id = setInterval(load, 8000);
+    const id = setInterval(() => {
+      if (!document.hidden) void load();
+    }, 30_000);
     return () => {
       alive = false;
       clearInterval(id);

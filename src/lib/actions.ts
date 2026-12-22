@@ -1,4 +1,5 @@
 import { supabase } from "./supabase";
+import { announce, refetch } from "./roomSync";
 import { MOCK_IMAGES } from "./mock";
 import { activeBoards, parsePinterestBoard } from "./pinterest";
 import { genRoomCode, randomColor, seededOrder, shuffle, uid } from "./utils";
@@ -129,6 +130,7 @@ export async function updateSettings(code: string, settings: RoomSettings) {
 /** Host removes someone for good (their row is deleted, unlike leaving) */
 export async function kickPlayer(playerId: string) {
   ok(await supabase.from("players").delete().eq("id", playerId));
+  announce("players");
 }
 
 export async function setPlayerActive(playerId: string, active: boolean) {
@@ -204,6 +206,7 @@ export async function setBoardEnabled(boardId: string, enabled: boolean) {
 
 export async function removeBoard(boardId: string) {
   ok(await supabase.from("room_boards").delete().eq("id", boardId));
+  announce("boards");
 }
 
 /* --------------------------- Custom images --------------------------- */
@@ -495,12 +498,29 @@ export async function withdrawSong(room: Room, playerId: string) {
       .eq("round", room.round)
       .eq("player_id", playerId)
   );
+  announce("subs");
 }
 
-/** Host: SUBMISSION -> VOTING, playing the stories one by one in a shared order */
-export async function advanceFromSubmission(room: Room, subs: Submission[]) {
-  const roundSubs = subs.filter((s) => s.round === room.round);
-  const order = seededOrder(roundSubs, `${room.code}-${room.round}`).map((s) => s.id);
+/**
+ * Host: SUBMISSION -> VOTING, playing the stories one by one in a shared order.
+ * The picks are read fresh, so a song withdrawn or locked in a moment ago counts.
+ *
+ * `everyone`: only move on if all these players are really locked in (the
+ * host's own copy said so, but it can be stale).
+ */
+export async function advanceFromSubmission(room: Room, opts: { everyone?: string[] } = {}) {
+  const { data, error } = await supabase
+    .from("submissions")
+    .select("id, player_id")
+    .eq("room_code", room.code)
+    .eq("round", room.round);
+  ok({ error });
+  const picks = (data ?? []) as Pick<Submission, "id" | "player_id">[];
+  if (opts.everyone && !opts.everyone.every((id) => picks.some((s) => s.player_id === id))) {
+    refetch("subs");
+    return;
+  }
+  const order = seededOrder(picks, `${room.code}-${room.round}`).map((s) => s.id);
   ok(
     await supabase
       .from("rooms")
@@ -556,6 +576,22 @@ export async function advanceStory(room: Room) {
       .eq("phase", "VOTING")
       .eq("current_story_index", idx)
   );
+}
+
+/**
+ * Host: the story on screen isn't in the host's copy. Skip it only if it's
+ * really gone from the database; otherwise the copy is stale, so reload it.
+ */
+export async function skipMissingStory(room: Room, storyId: string | undefined) {
+  if (storyId) {
+    const { data, error } = await supabase.from("submissions").select("id").eq("id", storyId).maybeSingle();
+    ok({ error });
+    if (data) {
+      refetch("subs");
+      return;
+    }
+  }
+  await advanceStory(room);
 }
 
 export async function nextRound(room: Room, ctx: PoolCtx) {

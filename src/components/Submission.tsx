@@ -667,7 +667,7 @@ export default function SubmissionPhase({ room, me, players, submissions, isHost
           <ReadyDeck players={players} doneIds={lockedIds} hostId={room.host_id} meId={me.id} label="Locked in" />
           {isHost && (
             <button
-              onClick={() => run(() => advanceFromSubmission(room, roundSubs))}
+              onClick={() => run(() => advanceFromSubmission(room))}
               className="key w-fit self-end px-3 py-1.5 text-xs"
             >
               <SkipForward size={12} aria-hidden /> Skip ahead

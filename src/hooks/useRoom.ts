@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/lib/supabase";
+import { SYNC_KEYS, linkRoom, type SyncKey } from "@/lib/roomSync";
 import {
   DEFAULT_IMAGE_SOURCES,
   DEFAULT_SETTINGS,
@@ -52,6 +53,32 @@ const normalizeSubs = (ss: Submission[]) =>
 
 type Key = "room" | "players" | "subs" | "ratings" | "boards" | "images";
 
+/* Safety poll. Realtime does the real work: polling only repairs missed events. */
+/** How often the poll wakes up, and how often it loads while Realtime is down */
+const POLL_BEAT_MS = 5_000;
+/** Everyone, while Realtime is connected */
+const PLAYER_POLL_MS = 30_000;
+/** The host's browser moves the game forward, so it checks sooner */
+const HOST_POLL_MS = 10_000;
+
+/** Tables that can change during a phase */
+const PHASE_KEYS: Record<Room["phase"], Key[]> = {
+  LOBBY: ["room", "players", "boards", "images"],
+  SUBMISSION: ["room", "players", "subs"],
+  VOTING: ["room", "players", "subs", "ratings"],
+  ROUND_RESULTS: ["room", "players", "subs", "ratings"],
+  GAME_OVER: ["room", "players", "subs", "ratings"],
+};
+
+/** What the host needs to decide when to move on */
+const HOST_KEYS: Record<Room["phase"], Key[]> = {
+  LOBBY: ["room", "players"],
+  SUBMISSION: ["room", "players", "subs"],
+  VOTING: ["room", "players", "ratings"],
+  ROUND_RESULTS: ["room", "players"],
+  GAME_OVER: ["room", "players"],
+};
+
 /** Local copies the UI can update instantly (optimistic UI) */
 export interface RoomState {
   room: Room | null;
@@ -81,7 +108,9 @@ const KEY_OF: Record<keyof RoomState, Key> = {
 /**
  * Loads a room and keeps it live through Supabase Realtime.
  * - Bursts of realtime events are coalesced into one refetch per table.
- * - Identical refetches (the 5s safety poll) don't re-render anything.
+ * - A slow safety poll repairs missed events (faster while Realtime is down).
+ *   Hidden tabs skip it, except the host's, and catch up when they return.
+ * - Identical refetches don't re-render anything.
  * - `optimistic()` updates the screen first, writes second, then re-syncs.
  * - Custom images: each player only ever loads THEIR OWN (privacy).
  */
@@ -103,13 +132,42 @@ export function useRoom(code: string, meId: string | null) {
   /** Writes per key run one after another, so the server ends on the LAST click */
   const queue = useRef<Record<string, Promise<unknown>>>({});
 
+  /** The room row as last received (null until loaded) */
+  const lastRow = useRef<Room | null>(null);
+  /** The room doesn't exist (any more): nothing left to poll */
+  const gone = useRef(false);
+  /** A load failed: retry on the next beat instead of waiting for the slow poll */
+  const retry = useRef(false);
+
   /** Only re-render when the room row actually changed */
   const applyRoom = useCallback((r: Room) => {
     if (pending.current.room) return; // local optimistic state is newer
     const json = JSON.stringify(r);
     if (lastJson.current.room === json) return;
     lastJson.current.room = json;
+    const prev = lastRow.current;
+    lastRow.current = r;
+    // Photo skipped: this round's picks were deleted. Drop them now, so nobody
+    // looks locked in on the new photo while the reload is on its way.
+    if (
+      prev?.phase === "SUBMISSION" &&
+      r.phase === "SUBMISSION" &&
+      prev.round === r.round &&
+      prev.image_url !== r.image_url
+    ) {
+      seq.current.subs = (seq.current.subs ?? 0) + 1; // ignore a load already under way
+      lastJson.current.subs = "";
+      setSubmissions((cur) => cur.filter((s) => s.round !== r.round));
+    }
     setRoom(normalizeRoom(r));
+  }, []);
+
+  const dropRoom = useCallback(() => {
+    lastJson.current.room = "";
+    lastRow.current = null;
+    gone.current = true;
+    setNotFound(true);
+    setRoom(null);
   }, []);
 
   const guard = useCallback(
@@ -120,7 +178,11 @@ export function useRoom(code: string, meId: string | null) {
     ) => {
       const n = (seq.current[key] = (seq.current[key] ?? 0) + 1);
       const res = await run();
-      if (res.error || res.data === null || seq.current[key] !== n) return;
+      if (seq.current[key] !== n) return;
+      if (res.error || res.data === null) {
+        retry.current = true;
+        return;
+      }
       if (pending.current[key]) return; // a newer optimistic value is on screen
       const json = JSON.stringify(res.data);
       if (lastJson.current[key] === json) return;
@@ -139,19 +201,19 @@ export function useRoom(code: string, meId: string | null) {
       .maybeSingle();
     if (seq.current.room !== n) return;
     if (err) {
+      retry.current = true;
       setError(err.message);
       return;
     }
     if (!data) {
-      lastJson.current.room = "";
-      setNotFound(true);
-      setRoom(null);
+      dropRoom();
       return;
     }
+    gone.current = false;
     setNotFound(false);
     setError(null);
     applyRoom(data as Room);
-  }, [code, applyRoom]);
+  }, [code, applyRoom, dropRoom]);
 
   const loaders = useMemo<Record<Key, () => Promise<void>>>(
     () => ({
@@ -212,7 +274,7 @@ export function useRoom(code: string, meId: string | null) {
     await Promise.all(Object.values(loaders).map((l) => l()));
   }, [loaders]);
 
-  // Coalesce realtime bursts (e.g. "Play again" deletes dozens of rows at once)
+  // Coalesce realtime bursts (e.g. everyone rating at the same moment)
   const timers = useRef<Partial<Record<Key, ReturnType<typeof setTimeout>>>>({});
   const reload = useCallback(
     (key: Key, delay = 120) => {
@@ -261,27 +323,63 @@ export function useRoom(code: string, meId: string | null) {
     [setters, loaders]
   );
 
+  // New phase, round or photo: rows may have been deleted along with it (play
+  // again, skipped photo), and deletes aren't pushed to us. Reload them.
+  const phase = room?.phase;
+  const stage = room ? `${room.phase}|${room.round}|${room.image_url}` : "";
+  const lastStage = useRef("");
+  useEffect(() => {
+    if (!phase || lastStage.current === stage) return;
+    const first = !lastStage.current;
+    lastStage.current = stage;
+    if (first) return; // the initial load covers it
+    const keys: Key[] = phase === "LOBBY" ? ["subs", "ratings", "boards", "images"] : ["subs", "ratings"];
+    for (const key of keys) reload(key, 0);
+  }, [phase, stage, reload]);
+
   useEffect(() => {
     if (!code) return;
     let alive = true;
+    /** Realtime is connected */
+    let live = false;
+    let lastFull = Date.now();
+    let lastHost = lastFull;
+
+    const load = (keys: Key[]) => {
+      for (const key of keys) void loaders[key]();
+    };
+    /** Everything that can change right now (or all of it, after a failed load) */
+    const loadPhase = () => {
+      lastFull = lastHost = Date.now();
+      const all = retry.current;
+      retry.current = false;
+      load(all ? (Object.keys(loaders) as Key[]) : PHASE_KEYS[lastRow.current?.phase ?? "VOTING"]);
+    };
     const t = timers.current;
     loadAll().finally(() => {
       if (alive) setLoading(false);
     });
 
     let channel = supabase
-      .channel(`room-${code}-${Math.random().toString(36).slice(2, 7)}`)
+      // Same name for everyone: "refetch" broadcasts travel on it too
+      .channel(`room-${code}`, { config: { broadcast: { self: false } } })
+      .on("broadcast", { event: "refetch" }, ({ payload }) => {
+        const keys: unknown = payload?.keys;
+        if (!Array.isArray(keys)) return;
+        for (const key of SYNC_KEYS) if (keys.includes(key)) reload(key);
+      })
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "rooms", filter: `code=eq.${code}` },
         (payload) => {
+          // Newer than any load still under way, which must not undo it
+          seq.current.room = (seq.current.room ?? 0) + 1;
           if (payload.eventType === "DELETE") {
-            lastJson.current.room = "";
-            setNotFound(true);
-            setRoom(null);
+            dropRoom();
             return;
           }
-          applyRoom(payload.new as unknown as Room);
+          // Merged, because Postgres can leave large unchanged columns out
+          applyRoom({ ...lastRow.current, ...(payload.new as unknown as Room) });
         }
       );
 
@@ -291,41 +389,68 @@ export function useRoom(code: string, meId: string | null) {
       ["ratings", "ratings"],
       ["room_boards", "boards"],
     ];
+    // Deletes can't be filtered by room, so they aren't listened to: see roomSync
     for (const [table, key] of tables) {
-      channel = channel
-        .on(
-          "postgres_changes",
-          { event: "*", schema: "public", table, filter: `room_code=eq.${code}` },
-          () => reload(key)
-        )
-        // Deletes can't be filtered by Supabase, so listen to all and refetch (coalesced)
-        .on("postgres_changes", { event: "DELETE", schema: "public", table }, () => reload(key));
+      channel = channel.on(
+        "postgres_changes",
+        { event: "*", schema: "public", table, filter: `room_code=eq.${code}` },
+        () => reload(key)
+      );
     }
     if (meId) {
-      channel = channel
-        .on(
-          "postgres_changes",
-          { event: "*", schema: "public", table: "room_images", filter: `added_by=eq.${meId}` },
-          () => reload("images")
-        )
-        .on("postgres_changes", { event: "DELETE", schema: "public", table: "room_images" }, () =>
-          reload("images")
-        );
+      channel = channel.on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "room_images", filter: `added_by=eq.${meId}` },
+        () => reload("images")
+      );
     }
 
     channel.subscribe((status) => {
-      if (status === "SUBSCRIBED") void loadAll();
+      live = status === "SUBSCRIBED";
+      if (!live || !alive) return;
+      // Catch up on what changed before we were listening. Database events can
+      // start flowing a moment after this, so check once more on the next beat.
+      loadPhase();
+      lastFull -= PLAYER_POLL_MS - POLL_BEAT_MS;
     });
 
-    const poll = setInterval(() => void loadAll(), 5000);
+    const unlink = linkRoom({
+      refetch: (keys) => keys.forEach((key) => reload(key)),
+      send: (keys: SyncKey[]) =>
+        void channel.send({ type: "broadcast", event: "refetch", payload: { keys } }).catch(() => {}),
+    });
+
+    const poll = setInterval(() => {
+      if (gone.current) return;
+      const row = lastRow.current;
+      const isHost = Boolean(meId && row?.host_id === meId);
+      if (document.hidden && !isHost) return;
+      const now = Date.now();
+      const due = (last: number, every: number) => now - last >= every - POLL_BEAT_MS / 2;
+      if (!live || retry.current || due(lastFull, PLAYER_POLL_MS)) {
+        loadPhase();
+      } else if (row && isHost && due(lastHost, HOST_POLL_MS)) {
+        lastHost = now;
+        load(HOST_KEYS[row.phase]);
+      }
+    }, POLL_BEAT_MS);
+
+    const catchUp = () => {
+      if (!document.hidden && !gone.current) loadPhase();
+    };
+    document.addEventListener("visibilitychange", catchUp);
+    window.addEventListener("online", catchUp);
 
     return () => {
       alive = false;
       clearInterval(poll);
+      document.removeEventListener("visibilitychange", catchUp);
+      window.removeEventListener("online", catchUp);
+      unlink();
       Object.values(t).forEach(clearTimeout);
       supabase.removeChannel(channel);
     };
-  }, [code, meId, loadAll, reload, applyRoom]);
+  }, [code, meId, loadAll, loaders, reload, applyRoom, dropRoom]);
 
   return {
     room,

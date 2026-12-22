@@ -8,6 +8,7 @@ import {
   endGame,
   rerollImage,
   setPlayerActive,
+  skipMissingStory,
 } from "@/lib/actions";
 import { skipThreshold } from "@/lib/utils";
 
@@ -95,9 +96,9 @@ export function useHostAutomation({
 
       if (!action && r.phase === "SUBMISSION") {
         // Players auto-lock their last-opened song ~1.5s before the deadline;
-        // wait a short grace past it so those last-second locks arrive over
-        // realtime before advanceFromSubmission snapshots `subs`. (allIn
-        // still advances immediately.)
+        // wait a short grace past it so those last-second locks arrive
+        // before advanceFromSubmission reads the picks. (allIn still
+        // advances immediately.)
         const timeUp =
           r.phase_ends_at !== null &&
           now >= new Date(r.phase_ends_at).getTime() + SUBMIT_GRACE_MS;
@@ -111,13 +112,14 @@ export function useHostAutomation({
         if (canSkip && active.length > 0 && skipVotes >= skipThreshold(active.length)) {
           action = () => rerollImage(r, { boards: cur.boards, players: cur.players });
         } else if (timeUp || allIn) {
-          action = () => advanceFromSubmission(r, subs);
+          const everyone = timeUp ? undefined : active.map((p) => p.id);
+          action = () => advanceFromSubmission(r, { everyone });
         }
       } else if (!action && r.phase === "VOTING") {
         const storyId = r.story_order[r.current_story_index];
         const story = subs.find((s) => s.id === storyId);
         if (!story) {
-          action = () => advanceStory(r); // story vanished (e.g. author kicked)
+          action = () => skipMissingStory(r, storyId);
         } else {
           const raters = new Set(
             cur.ratings.filter((x) => x.submission_id === story.id).map((x) => x.rater_id)
