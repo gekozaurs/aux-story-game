@@ -2,6 +2,29 @@
 
 All notable changes to Aux Stories. Versions follow [Semantic Versioning](https://semver.org/); the current version lives in `package.json` and is shown in the title screen footer.
 
+## [0.3.0] - 2026-12-22 · Beta 3
+
+New music pipeline and room chat.
+
+> **Setup:** run both snippets in `supabase/standalone/` (`music_resolution_phase1.sql`, then `room_chat.sql`) and add `SUPABASE_SERVICE_ROLE_KEY` to the environment. See the README.
+
+### Added
+- **Room chat:** a persistent text chat for each room, available in every phase, with unread badges and a phone layout that stays above the keyboard. Messages are kept for the life of the room (`room_messages`).
+- **Hybrid music resolution** (`/api/music/resolve`): a picked song is matched to a full YouTube video by racing YouTube Music (a new Python function, `api/ytmusic.py`), `yt-search` and the YouTube Data API. The first good match wins. Matches are cached in Supabase for up to 30 days, and the Data API is skipped for the rest of the day once its quota is used up.
+- **iTunes preview fallback:** songs with no YouTube match play their 30-second iTunes preview instead of failing.
+- **Instant playback:** the preview plays while the full song is still being found, then hands over to YouTube without a gap.
+- Up to 4 backup videos are stored with each pick, in case the first won't embed.
+- Resolver timing: `X-Resolver` and `Server-Timing` response headers plus one log line per request. A room start sends a warm-up request so the first pick isn't slowed by a cold function.
+
+### Changed
+- **Song search now uses the iTunes catalog** instead of YouTube: no API key, no daily quota, with cleaner titles and album art.
+- Story controls moved into a side rail beside the card on wide screens; on phones they stack under it.
+- New sticker-style volume slider (drag, tap-to-jump, keyboard). Phones keep the sound on/off toggle.
+- Stories slide out and deal in when the next one starts.
+
+### Fixed
+- iOS: a song picked after the first tap now starts playing without a second tap.
+
 ## [0.2.1] - 2026-12-21 · Beta 2
 
 Phone fixes and polish after the first friend-test night.
@@ -36,5 +59,6 @@ First beta for friend testing.
 - **Round winner showcase:** Round Complete always shows and auto-plays the winning story (ties handled), with an optional host-controlled hearts leaderboard and a 6-second auto-advance the host can skip.
 - Room screens restyled to match the title: vinyl cursor, animated halftone backdrop, lobby sticker flood, magnetic buttons, tilting story card, full-screen song search and phase-change wipes.
 
+[0.3.0]: https://github.com/gekozaurs/aux-story-game/compare/60fe6e3...2b967a8
 [0.2.1]: https://github.com/gekozaurs/aux-story-game/compare/b4dc5c7...60fe6e3
 [0.2.0]: https://github.com/gekozaurs/aux-story-game/commit/b4dc5c7

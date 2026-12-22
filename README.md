@@ -23,7 +23,10 @@
 - Room settings: rounds (2–5), submission timer (60s / 90s / unlimited), photo skips (decided by a 2/3 vote), snippet length (15s / 30s), anonymous mode
 - Photo sources: default vibe feeds, shared Pinterest boards, custom image links and uploads (private to each player)
 - **Saved Pinterest boards:** save a board once and load it into any future room in one tap (stored in your browser, per display name)
-- Song search via YouTube, with a waveform scrubber to pick the snippet
+- **Song search via the iTunes catalog** (no API key, no quota), with a waveform scrubber to pick the snippet
+- **Hybrid music resolution:** a picked song is matched to a full-length YouTube video by racing YouTube Music, `yt-search` and the YouTube Data API. Results are cached in Supabase for up to 30 days. If nothing matches, the song plays from iTunes' 30-second preview.
+- **Instant playback:** the iTunes preview plays while the full song is still being found, then hands over to YouTube without a gap
+- **Room chat:** a persistent text chat per room, with unread badges. It's available in every phase and kept for the life of the room
 - Story editor: Vinyl / Album / Pill / no sticker presets, free drag + pinch / rotate, snap guides, 7 photo filters
 - **Synchronized focus rating:** one story at a time, same order for everyone, live emoji reactions
 - **Round complete:** winning story showcase (ties handled), host toggle for the hearts leaderboard, 6-second auto-advance with a host-only skip
@@ -34,12 +37,14 @@
 - Two-ink screenprint design system: hot pink + oxblood, halftone dots, Anton display type, hard offset shadows, light and dark themes
 - Title screen: live WebGL halftone scene with a giant scratchable record and a BPM-synced starburst, How to Play dialog
 - Custom vinyl cursor (mouse/trackpad only), magnetic buttons, 3D tilting story card, phase-transition wipes, lobby sticker flood
+- Story controls (volume, reactions) sit in a side rail beside the card on wide screens and stack under it on phones. The volume control is a draggable sticker slider; phones get a sound on/off toggle instead
 
 ## Tech stack
 
 - [Next.js 16](https://nextjs.org) (App Router, Turbopack) + React 19 + TypeScript
 - [Supabase](https://supabase.com): Postgres, Realtime (room state, presence, broadcast reactions), Storage (uploads)
-- Tailwind CSS 4, Framer Motion, WebGL (title scene), YouTube IFrame API (audio), Sonner (toasts)
+- Tailwind CSS 4, Framer Motion, WebGL (title scene), YouTube IFrame API + HTML audio (playback), Sonner (toasts)
+- Music: iTunes Search API (catalog + previews), a Python Vercel function using [`ytmusicapi`](https://github.com/sigma67/ytmusicapi) (`api/ytmusic.py`), [`yt-search`](https://www.npmjs.com/package/yt-search), and the YouTube Data API
 
 ## Getting started
 
@@ -53,6 +58,9 @@ npm install
 
 1. Create a project at [supabase.com](https://supabase.com).
 2. In **SQL Editor**, paste and run [`supabase/setup_all.sql`](supabase/setup_all.sql). It creates every table, policy and storage bucket, and is safe to run more than once. (The individual files in `supabase/migrations/` are the same changes, step by step.)
+3. Then run the two standalone snippets in `supabase/standalone/`. Both are safe to re-run:
+   - [`music_resolution_phase1.sql`](supabase/standalone/music_resolution_phase1.sql): the server-only `music_resolutions` cache and `music_flags` tables, and the new `submissions` columns (`source`, `preview_url`, `alt_video_ids`, `itunes_id`). **Required:** song picks fail to save without these columns.
+   - [`room_chat.sql`](supabase/standalone/room_chat.sql): the `room_messages` table and its policies. Without it, the chat stays empty.
 
 ### 3. Environment variables
 
@@ -62,7 +70,14 @@ Create `.env.local` in the project root:
 |---|---|---|
 | `NEXT_PUBLIC_SUPABASE_URL` | yes | Supabase project URL |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | yes | Supabase anon (public) key |
-| `YOUTUBE_API_KEY` | recommended | Song search. Without it, search only offers a short list of demo tracks |
+| `SUPABASE_SERVICE_ROLE_KEY` | recommended | Server-only. Lets `/api/music/resolve` read and write the song cache and the quota flag. Without it, every pick is resolved from scratch |
+| `YOUTUBE_API_KEY` | optional | YouTube Data API, the paid last resort for matching a song (101 quota units a match). The free tiers handle most picks without it |
+| `YTMUSIC_ENDPOINT` | optional | URL of the `ytmusic` Python function. On Vercel it defaults to the deployment's own `/api/ytmusic`; set it to use that tier locally |
+| `YTMUSIC_SHARED_SECRET` | optional | When set, the `ytmusic` function only answers requests that send it |
+| `VERCEL_AUTOMATION_BYPASS_SECRET` | optional | Lets the resolver call `/api/ytmusic` on preview deployments that have Deployment Protection on |
+| `MUSIC_YTMUSIC_ENABLED`, `MUSIC_YTSEARCH_ENABLED` | optional | Set to `false` to switch off a resolver tier |
+| `MUSIC_CACHE_TTL_DAYS` | optional | How long a resolved song stays cached (1–30, default 30) |
+| `ITUNES_COUNTRY` | optional | iTunes storefront for search and previews (default `US`) |
 | `PINTEREST_RSS_URLS` | optional | Comma-separated board RSS feeds for the default photo pool |
 | `PINTEREST_ACCESS_TOKEN`, `PINTEREST_BOARD_ID` | optional | Pinterest API photo source |
 | `UNSPLASH_ACCESS_KEY`, `PEXELS_API_KEY` | optional | Extra stock-photo sources |
@@ -83,7 +98,7 @@ To test multiplayer locally, open the room in a second browser or a private wind
 
 1. Import the repo at [vercel.com/new](https://vercel.com/new); the default Next.js settings work as-is.
 2. Add the environment variables above.
-3. Deploy. Every push to `main` redeploys; other branches get preview URLs.
+3. Deploy. Vercel also builds `api/ytmusic.py` as a Python function, using the dependencies in `requirements.txt`. Every push to `main` redeploys; other branches get preview URLs.
 
 ## Project structure
 
@@ -92,19 +107,29 @@ src/
   app/
     page.tsx                 Title screen (create / join room)
     room/[code]/page.tsx     The game: routes each phase to its screen
-    api/music/search         YouTube song search
+    api/music/search         Song search (iTunes catalog)
+    api/music/resolve        Picked song → YouTube video id or iTunes preview (cached, hedged race)
     api/images/random        Photo pool (vibes, Pinterest, custom, stock)
     api/boards/preview       Pinterest board preview for saved boards
   components/
     Lobby, Submission, Voting, RoundResults, GameOver   One per game phase
     StoryCard, StoryPlayer, MusicSticker, Scrubber      The story itself
+    YouTubeSnippet, PreviewSnippet                     Playback: full song (YouTube) / 30s preview (HTML audio)
+    RoomChat, VolumeControl, Reactions                 Room chat, sticker volume slider, emoji reactions
     game/                    Shared game UI (cursor, backdrop, countdown, reveal …)
     title/                   Title scene and How to Play
-  hooks/                     useRoom (realtime state), useHostAutomation, useHostFailover, useReactions
+  hooks/                     useRoom (realtime state), useHostAutomation, useHostFailover, useReactions, useRoomChat
   lib/                       actions (all database writes), stats, savedBoards, pinterest …
+  lib/music/                 itunes, ytmusic, ytSearch, youtube (resolver tiers), match, cache, timing
+  lib/supabaseAdmin.ts       Service-role client (server only)
   types/game.ts              Shared types and defaults
+api/ytmusic.py               Python Vercel function: YouTube Music search
 supabase/                    setup_all.sql + migrations
+supabase/standalone/         Snippets run separately: music resolution, room chat
+docs/                        architecture, decisions, backlog
 ```
+
+**How a song gets played:** search hits the iTunes catalog. When a player picks a track, `/api/music/resolve` checks an in-memory memo, then the Supabase cache, then races the YouTube tiers: YouTube Music first, `yt-search` after 1.5s, and the YouTube Data API after 3s (skipped once the day's quota is used up). The first good match wins and the others are cancelled. After 6s it gives up and uses the iTunes 30-second preview. Every response carries `X-Resolver` and `Server-Timing` headers that show which tier answered and how long each took. A room start also sends a warm-up request so the first pick doesn't wait on a cold Python function.
 
 **How sync works:** all game state lives in the `rooms` row and is pushed to every client over Supabase Realtime. Only the host's browser moves the game forward (`useHostAutomation`), and every write is a guarded compare-and-set, so two clients can't double-advance a phase.
 
@@ -114,8 +139,10 @@ Where the beta stops and what to fix before scaling past friend groups.
 
 ### Vercel & Hosting
 
-- **Shared outbound IP:** `/api/boards/preview`, `/api/images/random` and `/api/music/search` call Pinterest, Unsplash/Pexels and YouTube from Vercel's shared egress IPs, so upstream throttling can hit every room at once. None of them cache results across requests.
-- **YouTube quota:** the default YouTube Data API quota is 10,000 units/day (a search costs 100), so about 100 song searches per day across all players. When it runs out, search falls back to 12 demo tracks.
+- **Shared outbound IP:** the image, board and music routes call Pinterest, Unsplash/Pexels, iTunes, YouTube Music and YouTube from Vercel's shared egress IPs, so upstream throttling can hit every room at once. Only song resolutions are cached; images, boards and searches are not.
+- **Unofficial YouTube sources:** `ytmusicapi` and `yt-search` scrape YouTube without an API key. They can break or be rate-limited whenever YouTube changes. The pipeline then falls back to the Data API and finally to the 30-second iTunes preview.
+- **YouTube quota:** the Data API allows 10,000 units/day, and a match costs 101, so it can only cover about 100 songs a day. It's used only when the free tiers miss, and a flag stops further calls until the quota resets.
+- **Previews are 30 seconds:** a song that falls back to its iTunes preview plays only that clip, not the snippet the player picked.
 - **Serverless cold starts and timeouts:** the first request after idle is slower, and slow upstream feeds can hit the function time limit.
 - **Stateless hosting:** no server holds game state; every room depends on Supabase Realtime for sync.
 - **Hobby-tier limits:** function invocations, bandwidth and build minutes are capped, and the free tier is not meant for commercial traffic.
@@ -124,9 +151,10 @@ Where the beta stops and what to fix before scaling past friend groups.
 ### Supabase & Realtime
 
 - **Free-tier pausing:** inactive projects are paused and must be resumed manually from the dashboard.
-- **Realtime caps:** concurrent connections and messages per second are limited per plan. Each player holds a channel for room state and presence, plus one for reactions and reveal broadcasts.
+- **Realtime caps:** concurrent connections and messages per second are limited per plan. Each player holds a channel for room state and presence, plus one each for reactions, reveal broadcasts and chat.
+- **Two setup steps outside `setup_all.sql`:** the music and chat tables live in `supabase/standalone/` and must be run separately.
 - **Storage growth:** players can upload private photos to the `story-images` bucket. Files are removed when a player deletes one in the app, but nothing cleans up images or rows from finished or abandoned rooms, so storage and egress keep growing.
-- **Open database policies:** all writes are client-side calls in `src/lib/actions.ts` using the anon key. RLS is enabled, but the policies allow everything (`using (true) with check (true)`). Anyone with the public key can read or change any room.
+- **Open database policies:** all writes are client-side calls in `src/lib/actions.ts` using the anon key. RLS is enabled, but the policies allow everything (`using (true) with check (true)`). Anyone with the public key can read or change any room. Chat is tighter: messages can only be inserted as a player in that room, and can't be edited or deleted. The music cache tables are server-only.
 - **No accounts:** players are identified by a per-browser player id and a display name. There's no login, so there's no protection against impersonation and no history across devices.
 
 ### Architecture & Scaling
@@ -144,17 +172,15 @@ Where the beta stops and what to fix before scaling past friend groups.
   - Low Power Mode on iPhone can still refuse playback.
 - **Mobile viewport:** layout relies on `100dvh`/`svh` and `env(safe-area-inset-*)`. Floating browser bars (iOS Safari) and in-app browsers (Discord, Instagram) are the most likely places for clipping or overlap.
 - **Heavy visual effects:** the WebGL halftone scene, animated halftone backdrop, sticker flood and phase wipes always run (there's deliberately no reduced-motion fallback), which can drain battery or drop frames on low-end phones.
-- **Sync isn't frame-accurate:** everyone sees the same story at the same time (story order and index are shared), but each device loads its own YouTube player. Audio can drift by a second or two between players.
+- **Sync isn't frame-accurate:** everyone sees the same story at the same time (story order and index are shared), but each device loads its own player. Audio can drift by a second or two between players.
 
 ### Codebase & Testing
 
-- **Large files:** `globals.css` (~1.9k lines), `Lobby.tsx` (~880), `StoryCard.tsx` (~670), `actions.ts` (~600), `VinylHalftoneScene.tsx` (~540) and `Submission.tsx` (~540) are big candidates for splitting.
+- **Large files:** `globals.css` (~2.1k lines), `Lobby.tsx`, `StoryCard.tsx`, `actions.ts`, `Submission.tsx`, `VinylHalftoneScene.tsx` and `api/music/resolve/route.ts` (~480 lines) are big candidates for splitting.
 - **No automated tests or CI:** there are no unit, integration or end-to-end tests and no GitHub Actions workflow. Checks are `tsc`, ESLint and `next build` run by hand. Multiplayer flows (auto-lock timing, failover, vote counting) have only been tested manually.
 - **Not yet tested at scale:** large rooms, many simultaneous rooms and long sessions on older phones.
 
 ## Branches
-
-{Check Branches :>}
 
 - `main`: the deployed beta
 - `feature/*`: work in progress (each gets a Vercel preview URL)
