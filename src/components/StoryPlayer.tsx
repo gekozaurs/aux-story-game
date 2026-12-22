@@ -74,8 +74,8 @@ interface Props {
   transitionKey?: string;
   /**
    * Extra controls for the story's rail (e.g. the emoji reactions). The rail
-   * sits beside the card on wide screens (always in view, even on short
-   * monitors) and stacks under it on phones / portrait tablets.
+   * sits beside the card on wide screens (and scrolls with it) and stacks
+   * under it on phones / portrait tablets.
    */
   rail?: React.ReactNode;
   /** Room code: adds buttons that download the story as a video or a PNG */
@@ -315,9 +315,9 @@ function StoryPlayer({
           )}
         </TiltCard>
 
-        {/* Rail: beside the card (lg+, sticky so it never scrolls away), under it otherwise */}
+        {/* Rail: beside the card (lg+), under it otherwise. Scrolls with the card */}
         <div
-          className="mt-2.5 flex w-full flex-col items-center gap-2.5 lg:sticky lg:top-[4.75rem] lg:mt-1 lg:w-auto lg:gap-3"
+          className="mt-2.5 flex w-full flex-col items-center gap-2.5 lg:mt-1 lg:w-auto lg:gap-3"
           aria-label="Story controls"
           role="group"
         >

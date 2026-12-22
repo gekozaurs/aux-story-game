@@ -32,6 +32,7 @@ Save stories as a video or a picture, a bigger stage on big monitors, and far fe
 - Covers, karaoke, remixes and songs by other artists no longer stand in for the picked song ("One Dance" played an 8-bit cover). The artist must be credited and the version must match.
 - Songs are matched and cached per version, so "Extended" or "Taylor's Version" can't return the original. Older cached matches are ignored.
 - Song search uses YouTube Music when iTunes is down or rate-limited, instead of showing demo songs.
+- The volume and reaction controls beside the story card scroll with the card instead of sticking to the top of the screen.
 - The version badge on the landing page is now a stamp that's readable in both light and dark themes. It still reads its number from `package.json`.
 - The host re-reads the picks from the database before voting starts, so a song withdrawn at the last second no longer counts as locked in. A story missing from the host's copy is also checked there before it's skipped.
 
