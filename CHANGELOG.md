@@ -2,6 +2,12 @@
 
 All notable changes to Aux Stories. Versions follow [Semantic Versioning](https://semver.org/); the current version lives in `package.json` and is shown in the title screen footer.
 
+## [0.3.1] - 2026-12-22 · Beta 3 hotfix
+
+### Fixed
+- **Music resolution on Vercel:** `/api/music/resolve` returned 500 on every request (`Cannot find module 'cheerio'`). `yt-search` is a browserify bundle whose internal `require()` calls the build tracer can't see, so its dependencies were never deployed. They are now listed in `serverExternalPackages` and referenced explicitly, so the route's file trace includes them.
+- `yt-search` is now loaded lazily inside a `try/catch`. If it ever fails to load, that tier counts as a miss instead of crashing the route, and the cache, YouTube Music and YouTube Data API tiers keep working.
+
 ## [0.3.0] - 2026-12-22 · Beta 3
 
 New music pipeline and room chat.
