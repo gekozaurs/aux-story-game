@@ -14,6 +14,8 @@
     "canvas-confetti": "^1.9.4",
     "framer-motion": "^15.0.3",
     "lucide-react": "^1.94.0",
+    "mediabunny": "^1.66.8",
+    "modern-screenshot": "^4.7.0",
     "next": "16.5.3",
     "qrcode.react": "^4.2.0",
     "react": "19.3.1",

@@ -204,7 +204,7 @@ export interface Submission {
   filter: FilterKey;
   /** Where the audio comes from: a YouTube video, or a labeled iTunes 30s preview */
   source: TrackSource;
-  /** iTunes 30s clip, when source = "preview" (video_id is "" then) */
+  /** iTunes 30s clip. Plays when source = "preview" (video_id is "" then); otherwise only used to save the story as a video */
   preview_url: string | null;
   /** Backup YouTube ids if video_id won't play */
   alt_video_ids: string[];

@@ -17,7 +17,7 @@ import {
 } from "@/types/game";
 import type { StoryEditor } from "./StoryCard";
 import { advanceFromSubmission, submitSong, toggleSkipVote, withdrawSong } from "@/lib/actions";
-import { fmtTime, skipThreshold } from "@/lib/utils";
+import { clampStart, fmtTime, skipThreshold } from "@/lib/utils";
 import { toast } from "sonner";
 import StoryPlayer, { playerTrackOf, type PlayerTrack } from "./StoryPlayer";
 import Scrubber from "./Scrubber";
@@ -52,9 +52,6 @@ const PREVIEW_SEC = 30;
 
 /** Has something to play: a YouTube id, or (source "preview") a preview clip */
 const isPlayable = (t: TrackResult) => (t.source === "preview" ? Boolean(t.previewUrl) : Boolean(t.videoId));
-
-/** Keep the cut inside the song */
-const clampStart = (s: number, dur: number, snippet: number) => Math.max(0, Math.min(s, Math.max(0, dur - snippet)));
 
 /** The catalog hit as its labeled iTunes 30s preview, if it has one */
 const asPreview = (t: TrackResult): TrackResult | null =>

@@ -7,6 +7,7 @@ import StoryCard, { type StoryEditor } from "./StoryCard";
 import YouTubeSnippet, { type SnippetHandle } from "./YouTubeSnippet";
 import PreviewSnippet from "./PreviewSnippet";
 import VolumeControl, { useSideRail } from "./VolumeControl";
+import SaveStoryButton from "./SaveStoryButton";
 import TiltCard from "./game/TiltCard";
 import { useVolume } from "@/lib/volume";
 import { isAudioUnlocked, markAudioUnlocked, registerAudioPlayer } from "@/hooks/useAudioUnlock";
@@ -77,6 +78,8 @@ interface Props {
    * monitors) and stacks under it on phones / portrait tablets.
    */
   rail?: React.ReactNode;
+  /** Room code: adds buttons that download the story as a video or a PNG */
+  saveCode?: string;
 }
 
 /** StoryCard + the hidden audio (YouTube or 30s preview), wired together */
@@ -95,7 +98,9 @@ function StoryPlayer({
   autoPlay = false,
   transitionKey,
   rail,
+  saveCode,
 }: Props) {
+  const cardRef = useRef<HTMLDivElement>(null);
   const side = useSideRail();
   const isPreview = track?.source === "preview";
   /** Picked, still resolving, but the catalog has a 30s preview: play it meanwhile */
@@ -282,6 +287,7 @@ function StoryPlayer({
       look={look}
       editor={editor}
       overlay={overlay}
+      exportRef={cardRef}
     />
   );
 
@@ -319,7 +325,7 @@ function StoryPlayer({
               If the browser blocked the sound, a big one-tap button takes the
               volume control's place; its onClick starts the player synchronously. */}
           <div
-            className={`flex min-h-11 w-full items-center justify-center lg:w-auto ${track ? "" : "invisible"}`}
+            className={`flex min-h-11 w-full items-center justify-center gap-2.5 lg:w-auto lg:flex-col lg:gap-3 ${track ? "" : "invisible"}`}
             aria-hidden={!track}
           >
             {blocked && track && !error ? (
@@ -335,6 +341,16 @@ function StoryPlayer({
               </button>
             ) : (
               <VolumeControl orientation={side ? "vertical" : "horizontal"} />
+            )}
+            {saveCode && track && (
+              <SaveStoryButton
+                key={transitionKey}
+                cardRef={cardRef}
+                roomCode={saveCode}
+                track={track}
+                startSec={startSec}
+                snippetSec={snippetSec}
+              />
             )}
           </div>
           {rail}

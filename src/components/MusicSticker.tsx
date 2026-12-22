@@ -38,11 +38,12 @@ function Progress({ elapsed, snippetSec, dark }: { elapsed: number; snippetSec: 
       <div className={`h-[3px] flex-1 overflow-hidden rounded-full ${dark ? "bg-black/15" : "bg-white/30"}`}>
         {/* scaleX, not width: composited, no layout per tick */}
         <div
+          data-export-part="bar"
           className={`h-full origin-left rounded-full transition-transform duration-200 ease-linear ${dark ? "bg-black" : "bg-white"}`}
           style={{ transform: `scaleX(${pct / 100})` }}
         />
       </div>
-      <span className={`text-[10px] tabular-nums ${dark ? "text-black/60" : "text-white/80"}`}>
+      <span data-export-part="time" className={`text-[10px] tabular-nums ${dark ? "text-black/60" : "text-white/80"}`}>
         -{fmtTime(remaining)}
       </span>
     </div>
@@ -114,7 +115,8 @@ function Vinyl({ track, playing }: Props & { track: NonNullable<Props["track"]> 
   return (
     <div className="flex flex-col items-center gap-2">
       <div
-        className="vinyl-spin relative h-36 w-36 rounded-full shadow-lg ring-1 ring-white/10"
+        data-export-part="disc"
+        className="vinyl-spin relative h-36 w-36 rounded-full shadow-lg outline-1 outline-white/10"
         style={{
           animationPlayState: playing ? "running" : "paused",
           background:
@@ -129,7 +131,7 @@ function Vinyl({ track, playing }: Props & { track: NonNullable<Props["track"]> 
           }}
         />
         {/* Centred with insets (144px disc), not -50% translates: no half-pixel offsets */}
-        <Art src={track.thumbnail} size="md" className="absolute inset-[44px] rounded-full ring-2 ring-black" />
+        <Art src={track.thumbnail} size="md" className="absolute inset-[44px] rounded-full outline-2 outline-black" />
         <span className="absolute inset-[68px] rounded-full bg-neutral-200" />
       </div>
       <div className="glass-strong max-w-[257px] rounded-full px-3.5 py-1.5 text-center text-white shadow-lg">
@@ -175,6 +177,7 @@ function Pill({ track, playing }: Props & { track: NonNullable<Props["track"]> }
   );
 }
 
+/** data-export-part marks what moves: a saved video redraws those parts itself (lib/exportScene.ts) */
 export default function MusicSticker(props: Props) {
   const { track, variant = "pill" } = props;
   if (variant === "none") return null;

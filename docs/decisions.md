@@ -34,3 +34,12 @@ Players are a per-browser id plus display name.
 ## 7. Each device plays its own YouTube embed
 Stories are synced by shared index, not audio stream.
 - **Cost:** a second or two of drift between players.
+
+## 8. Story videos are made in the browser from Apple's preview
+**Accepted, 2026-12-22.** `lib/exportVideo.ts` captures the story card once, then encodes it with a trimmed iTunes preview to MP4 (H.264/AAC) with `mediabunny` over WebCodecs.
+- **Options considered:** `mp4-muxer` (deprecated in favour of `mediabunny`); `ffmpeg.wasm` (works everywhere, but a very large download and slow on phones); rendering on a server (needs paid compute and storage). Taking audio from YouTube isn't possible in the browser and isn't allowed on the server.
+- **Why:** no server cost, the library loads only when someone saves, and the video matches the PNG because both use the same renderer.
+- **Moving parts:** `lib/exportScene.ts` captures the vinyl disc and the album card's time label as separate layers and repaints them, with the progress bar, on a canvas for each frame. Stickers that don't move encode one still frame.
+- **Cost:** the preview is a fixed 30 seconds picked by Apple, so for full YouTube songs the video may play a different part than the player's cut. The app says so when it saves.
+- **Cost:** browsers that can't encode H.264 and AAC get a PNG instead (checked at save time; Safari before 26 has no audio encoder at all), as do songs with no preview.
+- **Revisit if:** many players are on browsers without AAC encoding. `@mediabunny/aac-encoder` would add it for a larger download.

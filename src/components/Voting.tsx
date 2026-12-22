@@ -171,6 +171,7 @@ export default function Voting({ room, me, players, submissions, ratings, isHost
           look={look}
           overlay={overlay}
           rail={reactionRail}
+          saveCode={room.code}
         />
       </section>
 

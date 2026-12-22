@@ -1,6 +1,7 @@
 "use client";
 
 import { memo, useEffect, useImperativeHandle, useRef } from "react";
+import { previewStart } from "@/lib/utils";
 import { getVolume, isCoarsePointer } from "@/lib/volume";
 import { registerAudioPlayer } from "@/hooks/useAudioUnlock";
 import type { SnippetHandle } from "./YouTubeSnippet";
@@ -82,7 +83,7 @@ function PreviewSnippet({
   /** Where playback should start: the cut, kept inside the clip */
   const startOf = (a: HTMLAudioElement) => {
     const s = latest.current.startSec;
-    return Number.isFinite(a.duration) && a.duration > 0 ? Math.min(s, Math.max(0, a.duration - 1)) : s;
+    return Number.isFinite(a.duration) && a.duration > 0 ? previewStart(s, a.duration) : s;
   };
 
   /** Jump to the cut once metadata is in (seeking earlier is ignored) */

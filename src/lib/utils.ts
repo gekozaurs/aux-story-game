@@ -74,3 +74,10 @@ export function fmtTime(sec: number) {
 /** Local storage helpers for remembering who you are in a room */
 export const playerKey = (code: string) => `aux-player-${code}`;
 export const nameKey = "aux-name";
+
+/** Keep a whole snippet inside the song */
+export const clampStart = (startSec: number, durationSec: number, snippetSec: number) =>
+  Math.max(0, Math.min(startSec, Math.max(0, durationSec - snippetSec)));
+
+/** Where a preview clip starts playing: the chosen cut, unless the clip is too short for it */
+export const previewStart = (startSec: number, clipSec: number) => Math.min(startSec, Math.max(0, clipSec - 1));

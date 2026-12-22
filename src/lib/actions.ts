@@ -413,6 +413,9 @@ export async function rerollImage(room: Room, ctx: PoolCtx) {
   ok(await q);
 }
 
+/** Same rule as the submissions_preview_url_check constraint */
+const APPLE_PREVIEW = /^https:\/\/[a-z0-9.-]+\.(apple|mzstatic)\.com\//;
+
 /**
  * Lock in a song. Idempotent: one row per (room_code, round, player_id) via the
  * submissions_one_per_round unique constraint, so a retry or a double tap just
@@ -456,7 +459,10 @@ export async function submitSong(
         player_id: playerId,
         video_id: source === "preview" ? "" : track.videoId,
         source,
-        preview_url: source === "preview" ? track.previewUrl : null,
+        // Full songs keep it too: it's the only audio a saved story video can use.
+        // (The database rejects any other host for this column.)
+        preview_url:
+          source === "preview" || APPLE_PREVIEW.test(track.previewUrl ?? "") ? track.previewUrl : null,
         alt_video_ids: source === "preview" ? [] : (track.altVideoIds ?? []).slice(0, 10),
         itunes_id: track.itunesId ?? null,
         title: track.title,

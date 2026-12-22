@@ -76,6 +76,9 @@ interface Props {
   editor?: StoryEditor;
   /** Rendered on top of the photo (e.g. floating reactions) */
   overlay?: React.ReactNode;
+  /** Points at the frame of the card on screen (what "Save story" renders).
+   *  Anything marked data-export-ignore is left out of the picture. */
+  exportRef?: React.RefObject<HTMLDivElement | null>;
 }
 
 type Pt = { x: number; y: number };
@@ -134,6 +137,7 @@ function StoryCard({
   look = DEFAULT_LOOK,
   editor,
   overlay,
+  exportRef,
 }: Props) {
   const frameRef = useRef<HTMLDivElement>(null);
   /** Position + rotate layer (and the live pinch scale while a gesture runs) */
@@ -167,6 +171,17 @@ function StoryCard({
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+
+  // During a story swap the old and new cards are both mounted: the one leaving
+  // must not clear the ref the new one has just taken.
+  useEffect(() => {
+    const el = frameRef.current;
+    if (!exportRef || !el) return;
+    exportRef.current = el;
+    return () => {
+      if (exportRef.current === el) exportRef.current = null;
+    };
+  }, [exportRef]);
 
   /* ------------------------- sticker transform ------------------------- */
   const home = stickerHome(look.sticker);
@@ -427,10 +442,10 @@ function StoryCard({
       )}
 
       <div className="fade-top pointer-events-none absolute inset-x-0 top-0 h-32" />
-      <div className="fade-bottom pointer-events-none absolute inset-x-0 bottom-0 h-32" />
+      <div data-export-ignore className="fade-bottom pointer-events-none absolute inset-x-0 bottom-0 h-32" />
 
       {/* Instagram-style segmented progress bars (transform-only animation) */}
-      <div className="pointer-events-none absolute inset-x-3 top-3 z-10 flex gap-1">
+      <div data-export-ignore className="pointer-events-none absolute inset-x-3 top-3 z-10 flex gap-1">
         {Array.from({ length: segments }).map((_, i) => (
           <div key={i} className="h-[3px] flex-1 overflow-hidden rounded-full bg-white/30">
             <div
@@ -445,8 +460,9 @@ function StoryCard({
         ))}
       </div>
 
-      {/* IG header */}
-      <div className="absolute inset-x-3 top-7 z-20 flex items-center justify-between">
+      {/* IG header. The only part of a saved story above the sticker: anything
+          else added up here must be put back on top in lib/exportScene.ts too */}
+      <div data-export-part="header" className="absolute inset-x-3 top-7 z-20 flex items-center justify-between">
         <div className="pointer-events-none flex min-w-0 items-center gap-2">
           <div className="story-ring">
             <div className="flex h-8 w-8 items-center justify-center rounded-full bg-neutral-900">
@@ -458,7 +474,7 @@ function StoryCard({
             <span className="font-normal text-white/70"> • {sublabel}</span>
           </p>
         </div>
-        <div className="glass-float flex shrink-0 items-center rounded-full px-0.5">
+        <div data-export-ignore className="glass-float flex shrink-0 items-center rounded-full px-0.5">
           <button
             onClick={onTogglePlay}
             aria-label={playing ? "Pause" : "Play"}
@@ -482,7 +498,7 @@ function StoryCard({
 
       {/* 30s preview: say so, and point to the full song */}
       {track?.source === "preview" && (
-        <div className="absolute left-3 top-[4.25rem] z-20 flex items-center gap-1.5 text-[11px] font-semibold">
+        <div data-export-ignore className="absolute left-3 top-[4.25rem] z-20 flex items-center gap-1.5 text-[0.6875rem] font-semibold">
           <span className="glass-float pointer-events-none rounded-full px-2.5 py-1 text-white/85">30s preview</span>
           <a
             href={appleMusicUrl(track)}
@@ -519,6 +535,7 @@ function StoryCard({
       {showSticker && (
         <div
           ref={stickerRef}
+          data-export-part="sticker"
           className="pointer-events-none absolute z-10 flex h-0 w-0 items-center justify-center"
           style={
             {
@@ -573,10 +590,10 @@ function StoryCard({
         </AnimatePresence>
       )}
 
-      {overlay}
+      {overlay && <div data-export-ignore className="contents">{overlay}</div>}
 
       {/* Fake IG reply bar */}
-      <div className="pointer-events-none absolute inset-x-3 bottom-3 z-10 flex items-center gap-3">
+      <div data-export-ignore className="pointer-events-none absolute inset-x-3 bottom-3 z-10 flex items-center gap-3">
         <div className="glass-float flex-1 truncate rounded-full px-4 py-2 text-sm text-white/85">
           {editor
             ? selected
@@ -596,6 +613,7 @@ function StoryCard({
         {showTap && (
           <motion.div
             key="tap"
+            data-export-ignore
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0, pointerEvents: "none" }}
@@ -646,7 +664,7 @@ function StoryCard({
       </AnimatePresence>
 
       {error && (
-        <div className="absolute inset-x-6 top-24 z-30 rounded-xl bg-red-500/80 px-3 py-2 text-center text-xs font-medium backdrop-blur">
+        <div data-export-ignore className="absolute inset-x-6 top-24 z-30 rounded-xl bg-red-500/80 px-3 py-2 text-center text-xs font-medium backdrop-blur">
           {error}
         </div>
       )}
