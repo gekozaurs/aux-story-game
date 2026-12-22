@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { MOCK_TRACKS } from "@/lib/mock";
-import { searchITunes } from "@/lib/music/itunes";
+import { searchSongs } from "@/lib/music/itunes";
 import type { TrackResult } from "@/types/game";
 
 /**
- * Song search: iTunes catalog (no key, no quota). Results carry no YouTube id
+ * Song search: iTunes catalog (no key, no quota), with an artist-catalog fallback
+ * for songs its search index misses (see searchSongs). Results carry no YouTube id
  * yet (videoId = ""); the picked track goes through /api/music/resolve.
  * Mock tracks are returned only if iTunes itself fails.
  */
@@ -16,7 +17,7 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const tracks = await searchITunes(q, { limit: 15 });
+    const tracks = await searchSongs(q, { limit: 15 });
     const results: TrackResult[] = tracks.map((t) => ({
       videoId: "",
       title: t.title,
