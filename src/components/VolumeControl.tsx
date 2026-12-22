@@ -95,7 +95,7 @@ function VolumeControl({ orientation = "horizontal" }: { orientation?: Orientati
       className={
         vertical
           ? "vol-pill flex w-14 flex-col-reverse items-center gap-3 rounded-full px-1.5 pt-4 pb-1.5"
-          : "vol-pill flex w-full max-w-[260px] items-center gap-3 rounded-full py-1.5 pr-4 pl-1.5"
+          : "vol-pill flex w-full max-w-[16.25rem] items-center gap-3 rounded-full py-1.5 pr-4 pl-1.5"
       }
     >
       {mute}

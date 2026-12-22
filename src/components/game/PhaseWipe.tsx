@@ -41,7 +41,7 @@ function PhaseWipe({ phase, round, rounds }: { phase: Phase; round: number; roun
       <div className="phase-wipe-band" onAnimationEnd={() => setWipe(null)} />
       <div className="phase-wipe-text">
         <p className="display text-[clamp(48px,11vw,128px)] leading-none">{wipe.title}</p>
-        <p className="kicker mt-3 text-[13px]">{wipe.sub}</p>
+        <p className="kicker mt-3 text-[0.8125rem]">{wipe.sub}</p>
       </div>
     </div>
   );

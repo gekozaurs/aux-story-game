@@ -100,7 +100,7 @@ function CustomImagesPanel({ room, me, images, optimistic }: Props) {
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-center justify-between">
-        <span className="text-[13px] font-medium text-white/55">
+        <span className="text-[0.8125rem] font-medium text-white/55">
           Your custom images
         </span>
         <span className="flex items-center gap-1 rounded-full bg-white/[0.07] px-2 py-0.5 text-xs font-semibold tabular-nums text-white/60">
@@ -200,7 +200,7 @@ function CustomImagesPanel({ room, me, images, optimistic }: Props) {
           ))}
         </ul>
       )}
-      <p className="text-[11px] text-white/40">
+      <p className="text-[0.6875rem] text-white/40">
         Only you can see these. They&apos;re revealed when one comes up as a round&apos;s photo.
       </p>
     </div>

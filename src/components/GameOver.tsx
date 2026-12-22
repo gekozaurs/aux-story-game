@@ -25,7 +25,7 @@ function Avatar({ p, size = 28 }: { p: Player | undefined; size?: number }) {
   return (
     <div
       className="flex shrink-0 items-center justify-center rounded-full font-bold text-white ring-2 ring-black/30"
-      style={{ background: p?.color ?? "#555", width: size, height: size, fontSize: size * 0.4 }}
+      style={{ background: p?.color ?? "#555", width: `${size / 16}rem`, height: `${size / 16}rem`, fontSize: `${size / 40}rem` }}
       title={p?.name}
     >
       {initials(p?.name ?? "?")}
@@ -157,7 +157,7 @@ export default function GameOver({ room, me, players, submissions, ratings, isHo
       </div>
 
       {/* Full standings */}
-      <ul className="glass w-full max-w-md rounded-2xl p-3" aria-label="Final standings">
+      <ul className="glass w-full max-w-md rounded-2xl p-3 uw:max-w-2xl" aria-label="Final standings">
         {standings.map((s, i) => (
           <motion.li
             key={s.player.id}
@@ -185,7 +185,7 @@ export default function GameOver({ room, me, players, submissions, ratings, isHo
 
       {/* Superlatives */}
       {superlatives.length > 0 && (
-        <section className="w-full max-w-3xl">
+        <section className="w-full max-w-3xl uw:max-w-5xl">
           <h3 className="mb-3 text-center display text-xl tracking-wide text-white">
             Superlatives
           </h3>
@@ -223,7 +223,7 @@ export default function GameOver({ room, me, players, submissions, ratings, isHo
       {current && (
         <section
           ref={playerRef}
-          className="grid w-full scroll-mt-20 gap-x-8 gap-y-6 md:grid-cols-[minmax(0,1fr)_minmax(0,420px)]"
+          className="grid w-full scroll-mt-20 gap-x-8 gap-y-6 md:grid-cols-[minmax(0,1fr)_minmax(0,max(26.25rem,var(--panel-w)))]"
         >
           <div className="stage flex flex-col items-center">
             <StoryPlayer
@@ -272,7 +272,7 @@ export default function GameOver({ room, me, players, submissions, ratings, isHo
                           <Heart size={14} className="text-pink-400" fill="currentColor" />
                           {s.total}
                         </p>
-                        <p className="text-[11px] text-white/50">
+                        <p className="text-[0.6875rem] text-white/50">
                           {s.avg === null ? "no ratings" : `avg ${s.avg.toFixed(1)}`}
                         </p>
                       </div>
@@ -284,7 +284,7 @@ export default function GameOver({ room, me, players, submissions, ratings, isHo
                           return (
                             <span
                               key={r.id}
-                              className="flex items-center gap-1 rounded-full bg-black/30 px-2 py-0.5 text-[11px]"
+                              className="flex items-center gap-1 rounded-full bg-black/30 px-2 py-0.5 text-[0.6875rem]"
                             >
                               {rater?.name ?? "Player"}
                               <Heart size={10} className="text-pink-400" fill="currentColor" />

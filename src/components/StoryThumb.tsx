@@ -4,6 +4,7 @@ import { memo } from "react";
 import MusicSticker from "./MusicSticker";
 import StoryImage from "./StoryImage";
 import { DESIGN_W } from "./StoryCard";
+import { useRemScale } from "@/hooks/useRemScale";
 import { filterCss, lookOf, stickerHome, type Submission } from "@/types/game";
 
 /**
@@ -11,17 +12,17 @@ import { filterCss, lookOf, stickerHome, type Submission } from "@/types/game";
  * preset, position, size and rotation as in playback, just smaller.
  * No audio, no header, no gestures. Lazy-loads its photo.
  */
-function StoryThumb({ sub, width }: { sub: Submission; width: number }) {
+function StoryThumb({ sub, width }: { sub: Submission; /** px at a 16px root (grows with it on big monitors) */ width: number }) {
   const look = lookOf(sub);
   const home = stickerHome(look.sticker);
   const x = look.x ?? home.x;
   const y = look.y ?? home.y;
-  const unit = width / DESIGN_W;
+  const unit = (width * useRemScale()) / DESIGN_W;
 
   return (
     <div
       className="immersive relative aspect-[9/16] shrink-0 overflow-hidden rounded-2xl bg-neutral-900 text-white ring-1 ring-white/10"
-      style={{ width }}
+      style={{ width: `${width / 16}rem` }}
     >
       {sub.image_url ? (
         <StoryImage key={sub.image_url} src={sub.image_url} filter={filterCss(look.filter)} priority={false} />
@@ -31,7 +32,7 @@ function StoryThumb({ sub, width }: { sub: Submission; width: number }) {
       {look.sticker !== "none" && (
         <div
           aria-hidden
-          className="pointer-events-none absolute"
+          className="design-units pointer-events-none absolute"
           style={{
             left: `${x}%`,
             top: `${y}%`,

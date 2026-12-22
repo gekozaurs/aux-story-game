@@ -159,7 +159,7 @@ export default function RoundResults({
     s.player_id === me.id ? "Your Story" : anon ? (noRatings ? "Anonymous Story" : "Winning Story") : `${nameOf(s)}'s Story`;
 
   return (
-    <div className="grid items-start gap-x-8 gap-y-6 md:grid-cols-[minmax(0,1fr)_minmax(0,400px)]">
+    <div className="grid items-start gap-x-8 gap-y-6 md:grid-cols-[minmax(0,1fr)_minmax(0,var(--panel-w))]">
       {/* ---------- stage: the winning story ---------- */}
       <div className="stage flex min-w-0 flex-col items-center gap-4">
         {current ? (

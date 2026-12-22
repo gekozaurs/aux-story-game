@@ -212,7 +212,7 @@ export default function RoomPage() {
       <VinylCursor />
       <PhaseWipe phase={room.phase} round={room.round} rounds={room.settings.rounds} />
       <header className="glass-bar sticky top-0 z-30 border-b pt-[env(safe-area-inset-top)]">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-4 sm:px-6">
+        <div className="mx-auto flex h-14 max-w-[var(--room-w)] items-center justify-between px-4 sm:px-6">
           <div className="flex items-center gap-2">
             <div className="vinyl-spin flex h-8 w-8 items-center justify-center rounded-full border-2 border-ink bg-[repeating-radial-gradient(circle,#121110_0_1.5px,#24211f_1.5px_3px)]">
               <span className="flex h-3.5 w-3.5 items-center justify-center rounded-full bg-edge text-on-edge">
@@ -237,7 +237,7 @@ export default function RoomPage() {
         </div>
       </header>
 
-      <div className="relative mx-auto max-w-6xl px-4 pt-6 pb-[calc(7rem+env(safe-area-inset-bottom))] sm:px-6">
+      <div className="relative mx-auto max-w-[var(--room-w)] px-4 pt-6 pb-[calc(7rem+env(safe-area-inset-bottom))] sm:px-6">
       {/* Whole-screen swaps go one after the other: two tall, different screens
           overlapping mid-crossfade reads as broken. The exit is kept very short
           (120ms) so the new screen is never left waiting. */}
@@ -313,7 +313,7 @@ export default function RoomPage() {
 /** Skeleton of the room while it connects (same layout = no jump when it loads) */
 function RoomSkeleton({ code }: { code: string }) {
   return (
-    <main className="room-safe screen-in mx-auto min-h-dvh max-w-4xl overflow-x-clip px-4 pt-20" aria-busy="true" aria-label={`Connecting to room ${code}`}>
+    <main className="room-safe screen-in mx-auto min-h-dvh max-w-[var(--lobby-w)] overflow-x-clip px-4 pt-20" aria-busy="true" aria-label={`Connecting to room ${code}`}>
       <div className="flex items-center gap-6">
         <div className="skeleton h-20 w-20 rounded-full sm:h-24 sm:w-24" />
         <div className="flex flex-1 flex-col gap-3">

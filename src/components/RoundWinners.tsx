@@ -6,6 +6,7 @@ import { ChevronLeft, ChevronRight, Crown, Heart, Play } from "lucide-react";
 import type { Player } from "@/types/game";
 import type { StoryScore } from "@/lib/stats";
 import { initials } from "@/lib/utils";
+import { useRemScale } from "@/hooks/useRemScale";
 import StoryThumb from "./StoryThumb";
 
 interface RoundWin {
@@ -65,6 +66,7 @@ function RoundWinners({ stories, onWatch }: Props) {
 
   const wrapRef = useRef<HTMLDivElement>(null);
   const [w, setW] = useState(0);
+  const rem = useRemScale();
   const [index, setIndex] = useState(0);
   const x = useMotionValue(0);
   const dragged = useRef(false);
@@ -78,7 +80,8 @@ function RoundWinners({ stories, onWatch }: Props) {
     return () => ro.disconnect();
   }, []);
 
-  const slideW = Math.min(Math.max(w * 0.84, 0), 380);
+  const baseW = Math.min(Math.max((w / rem) * 0.84, 0), 380); // px at a 16px root
+  const slideW = baseW * rem;
   const step = slideW + GAP;
   const offset = (w - slideW) / 2; // center the active slide, peek its neighbours
   const target = useCallback((i: number) => offset - i * step, [offset, step]);
@@ -112,7 +115,7 @@ function RoundWinners({ stories, onWatch }: Props) {
   };
 
   return (
-    <section className="w-full max-w-3xl" aria-labelledby="round-winners-title">
+    <section className="w-full max-w-3xl uw:max-w-5xl" aria-labelledby="round-winners-title">
       <div className="mb-3 flex items-baseline justify-between px-1">
         <h3
           id="round-winners-title"
@@ -162,7 +165,7 @@ function RoundWinners({ stories, onWatch }: Props) {
             <Slide
               key={s.round}
               slide={s}
-              width={slideW}
+              width={baseW}
               active={i === index}
               position={`${i + 1} of ${n}`}
               onFocusSlide={() => {
@@ -230,6 +233,7 @@ const Slide = memo(function Slide({
   onWatch,
 }: {
   slide: RoundWin;
+  /** px at a 16px root */
   width: number;
   active: boolean;
   position: string;
@@ -250,7 +254,7 @@ const Slide = memo(function Slide({
       animate={{ opacity: active ? 1 : 0.45, scale: active ? 1 : 0.94 }}
       transition={{ type: "spring", bounce: 0, duration: 0.35 }}
       className="glass relative flex shrink-0 flex-col gap-4 rounded-3xl p-4"
-      style={{ width }}
+      style={{ width: `${width / 16}rem` }}
     >
       {/* Off-center slides: one tap target that brings them to the middle */}
       {!active && (
@@ -279,13 +283,13 @@ const Slide = memo(function Slide({
         </div>
 
         {/* Thumbnails: one big, or a small fan for co-winners */}
-        <div className="flex h-[min(52vw,302px)] items-center justify-center">
+        <div className="flex h-[min(52vw,18.875rem)] items-center justify-center">
           {shown.map((s, i) => (
             <div
               key={s.sub.id}
               className="shrink-0"
               style={{
-                marginLeft: i === 0 ? 0 : -thumbW * 0.18,
+                marginLeft: i === 0 ? 0 : `${(-thumbW * 0.18) / 16}rem`,
                 transform:
                   shown.length > 1 ? `rotate(${(i - (shown.length - 1) / 2) * 5}deg)` : undefined,
                 zIndex: shown.length - Math.abs(i - (shown.length - 1) / 2),
@@ -320,7 +324,7 @@ const Slide = memo(function Slide({
                     <Heart size={13} className="text-pink-400" fill="currentColor" aria-hidden />
                     {s.total}
                   </p>
-                  <p className="text-[11px] tabular-nums text-white/50">
+                  <p className="text-[0.6875rem] tabular-nums text-white/50">
                     {s.avg === null ? "unrated" : `avg ${s.avg.toFixed(1)}`}
                   </p>
                 </div>

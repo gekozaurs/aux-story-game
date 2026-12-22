@@ -418,7 +418,7 @@ function StoryCard({
       onPointerUp={onUp}
       onPointerCancel={onUp}
       style={editor ? { touchAction: "pan-y" } : undefined}
-      className="immersive relative mx-auto h-[calc(var(--card-w)*16/9)] w-[var(--card-w)] shrink-0 select-none [--card-w:min(calc(66svh*9/16),337.5px,calc(100vw-2.5rem))] md:[--card-w:min(calc(80svh*9/16),427.5px,calc(100vw-32rem))] overflow-hidden rounded-[22px] border-2 border-[var(--ink)] bg-neutral-900 text-white shadow-[6px_6px_0_var(--shadow-ink)]"
+      className="immersive relative mx-auto h-[calc(var(--card-w)*16/9)] w-[var(--card-w)] shrink-0 select-none [--card-w:var(--story-w)] overflow-hidden rounded-[22px] border-2 border-[var(--ink)] bg-neutral-900 text-white shadow-[6px_6px_0_var(--shadow-ink)]"
     >
       {imageUrl ? (
         <StoryImage key={imageUrl} src={imageUrl} filter={filterCss(look.filter)} />
@@ -453,7 +453,7 @@ function StoryCard({
               <User size={16} />
             </div>
           </div>
-          <p className="truncate text-[13px] font-semibold drop-shadow">
+          <p className="truncate text-[0.8125rem] font-semibold drop-shadow">
             {label}
             <span className="font-normal text-white/70"> • {sublabel}</span>
           </p>
@@ -528,7 +528,7 @@ function StoryCard({
             } as React.CSSProperties
           }
         >
-          <div ref={zoomRef} className="shrink-0" style={{ width: DESIGN_W, zoom: unit * t.scale }}>
+          <div ref={zoomRef} className="design-units shrink-0" style={{ width: DESIGN_W, zoom: unit * t.scale }}>
           {/* Idle float only in playback; while editing the sticker holds still */}
           <div
             className={`flex w-full justify-center ${editor ? "" : "sticker-bob"}`}
@@ -638,7 +638,7 @@ function StoryCard({
                 )}
               </MagneticButton>
             </motion.div>
-            <p className="max-w-[220px] text-xs font-medium text-white/75 drop-shadow">
+            <p className="max-w-[13.75rem] text-xs font-medium text-white/75 drop-shadow">
               {blocked ? "One tap and the track drops." : "Tap to hear the track."}
             </p>
           </motion.div>

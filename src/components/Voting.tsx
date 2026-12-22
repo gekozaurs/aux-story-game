@@ -108,7 +108,7 @@ export default function Voting({ room, me, players, submissions, ratings, isHost
     : `${author?.name ?? "Player"}'s Story`;
 
   return (
-    <div className="grid items-start gap-x-8 gap-y-5 md:grid-cols-[minmax(0,1fr)_minmax(0,400px)]">
+    <div className="grid items-start gap-x-8 gap-y-5 md:grid-cols-[minmax(0,1fr)_minmax(0,var(--panel-w))]">
       {/* HUD header */}
       <header className="flex flex-wrap items-end justify-between gap-3 md:col-span-2">
         <div className="min-w-0">

@@ -238,7 +238,7 @@ export default function Home() {
                 shift). popLayout lets the incoming panel lay out at once while
                 the old one slides away; both are springs, so rapid toggling
                 reverses mid-flight instead of queueing. */}
-            <div className="rise relative min-h-[140px]" style={rise(5)}>
+            <div className="rise relative min-h-[8.75rem]" style={rise(5)}>
               <AnimatePresence mode="popLayout" initial={false}>
                 {mode === "menu" ? (
                   <motion.div
@@ -330,12 +330,9 @@ export default function Home() {
               </span>{" "}
               {mode === "join" ? "Type the code · press Enter" : "Type a name · press Enter"}
             </p>
-            <span
-              className="mt-0.5 font-mono text-[11px] font-bold tracking-[0.14em] opacity-60"
-              style={{ color: "var(--t-ink)" }}
-              title="Build version"
-            >
-              v{process.env.NEXT_PUBLIC_APP_VERSION}
+            {/* A stamp, not bare text: it sits on the ink burst, where ink type vanishes */}
+            <span className="title-stamp title-foot title-version">
+              <span className="sr-only">Version </span>v{process.env.NEXT_PUBLIC_APP_VERSION}
             </span>
           </div>
         </section>

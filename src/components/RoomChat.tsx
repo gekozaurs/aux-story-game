@@ -148,14 +148,14 @@ function RoomChat({ code, me, players, lift = false }: Props) {
           transformOrigin: "calc(100% - 28px) calc(100% + 44px)", // grows out of the toggle
           marginBottom: keyboard ? keyboard : undefined,
         }}
-        className={`chat-panel fixed right-[max(0.75rem,env(safe-area-inset-right))] left-[max(0.75rem,env(safe-area-inset-left))] z-50 flex flex-col overflow-hidden rounded-3xl sm:left-auto sm:w-[380px] ${panelBottom} ${
+        className={`chat-panel fixed right-[max(0.75rem,env(safe-area-inset-right))] left-[max(0.75rem,env(safe-area-inset-left))] z-50 flex flex-col overflow-hidden rounded-3xl sm:left-auto sm:w-[23.75rem] ${panelBottom} ${
           open ? "" : "pointer-events-none"
         } ${lift ? "h-[min(520px,calc(100dvh-16rem))] md:h-[min(560px,calc(100dvh-10rem))]" : "h-[min(560px,calc(100dvh-10rem))]"}`}
       >
         <header className="flex items-center justify-between gap-3 border-b-2 border-ink px-4 py-3">
           <div className="flex min-w-0 items-center gap-2.5">
             <span className="display display-skew print-shadow text-2xl">Room chat</span>
-            <span className="stamp text-[11px] tracking-[0.14em] tabular-nums">{code}</span>
+            <span className="stamp text-[0.6875rem] tracking-[0.14em] tabular-nums">{code}</span>
           </div>
           <button
             type="button"
@@ -222,7 +222,7 @@ function RoomChat({ code, me, players, lift = false }: Props) {
             />
             {left <= 60 && (
               <span
-                className={`pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-[11px] font-bold tabular-nums ${
+                className={`pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-[0.6875rem] font-bold tabular-nums ${
                   left <= 10 ? "text-pink-400" : "text-white/45"
                 }`}
                 aria-hidden
@@ -285,7 +285,7 @@ function RoomChat({ code, me, players, lift = false }: Props) {
 }
 
 function ChatNote({ children }: { children: React.ReactNode }) {
-  return <li className="m-auto max-w-[240px] text-center text-sm text-white/55">{children}</li>;
+  return <li className="m-auto max-w-[15rem] text-center text-sm text-white/55">{children}</li>;
 }
 
 const Bubble = memo(function Bubble({
@@ -304,7 +304,7 @@ const Bubble = memo(function Bubble({
   return (
     <li className={`chat-in flex flex-col ${mine ? "items-end" : "items-start"} ${first ? "mt-2 first:mt-0" : ""}`}>
       {first && !mine && (
-        <span className="mb-1 flex max-w-full items-center gap-1.5 px-1 text-[11px] font-extrabold tracking-wide">
+        <span className="mb-1 flex max-w-full items-center gap-1.5 px-1 text-[0.6875rem] font-extrabold tracking-wide">
           <span
             className="h-2.5 w-2.5 shrink-0 rounded-full border-2 border-ink"
             style={{ background: color ?? "var(--edge)" }}
@@ -315,7 +315,7 @@ const Bubble = memo(function Bubble({
       )}
       <p
         title={timeOf(m.created_at)}
-        className={`chat-bubble max-w-[85%] whitespace-pre-wrap break-words px-3 py-2 text-[15px] leading-snug [overflow-wrap:anywhere] ${
+        className={`chat-bubble max-w-[85%] whitespace-pre-wrap break-words px-3 py-2 text-[0.9375rem] leading-snug [overflow-wrap:anywhere] ${
           mine ? "chat-bubble-mine" : ""
         } ${m.pending ? "opacity-60" : ""}`}
       >
@@ -326,7 +326,7 @@ const Bubble = memo(function Bubble({
         <button
           type="button"
           onClick={() => onRetry(m)}
-          className="mt-1 flex items-center gap-1 px-1 text-[11px] font-bold text-pink-400 underline-offset-2 hover:underline"
+          className="mt-1 flex items-center gap-1 px-1 text-[0.6875rem] font-bold text-pink-400 underline-offset-2 hover:underline"
         >
           <RotateCw size={11} aria-hidden /> Not sent · tap to retry
         </button>

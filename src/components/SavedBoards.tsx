@@ -421,12 +421,12 @@ const SavedRow = memo(function SavedRow({
           href={b.url}
           target="_blank"
           rel="noreferrer"
-          className="block truncate text-[11px] text-white/50 hover:text-white hover:underline"
+          className="block truncate text-[0.6875rem] text-white/50 hover:text-white hover:underline"
           title={b.boardId}
         >
           {b.boardId}
         </a>
-        <p className="mt-0.5 truncate text-[11px] tabular-nums text-white/45">
+        <p className="mt-0.5 truncate text-[0.6875rem] tabular-nums text-white/45">
           {b.images.length ? `${b.images.length} pins` : "Pins load live"} · {fmtDate(b.savedAt)}
         </p>
       </div>

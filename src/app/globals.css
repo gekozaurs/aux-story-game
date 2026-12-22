@@ -114,6 +114,49 @@ html {
   -webkit-text-size-adjust: 100%; /* no font inflation in landscape */
 }
 
+/* ---------------------------------------------------------------------
+   Big monitors: the whole UI is sized in rem, so one fluid root scales
+   type, spacing, controls and containers together. It follows the width
+   but is held back by the height (a 21:9 screen is wide, not tall), and
+   never drops below the reader's own font size. Under 1920px nothing changes.
+   --------------------------------------------------------------------- */
+:root {
+  --room-w: 72rem; /* header + gameplay column */
+  --lobby-w: 56rem;
+  --panel-w: 25rem; /* controls beside the story */
+  /* Story card width; its height is always 16/9 of it */
+  --story-w: min(calc(66svh * 9 / 16), 337.5px, calc(100vw - 2.5rem));
+}
+@media (min-width: 48rem) {
+  :root {
+    --story-w: min(calc(80svh * 9 / 16), 427.5px, calc(100vw - 32rem));
+  }
+}
+@media (min-width: 1920px) {
+  html {
+    font-size: clamp(100%, min(1vw, 1.75svh), 150%);
+  }
+  /* Whatever height is left under the header + HUD, never less than before */
+  :root {
+    --story-w: max(min(45svh, 427.5px), min(calc((100svh - 11.5rem) * 9 / 16), 36rem));
+  }
+}
+/* 21:9: spend the extra width on the columns, not on the margins */
+@custom-variant uw (@media (min-width: 2400px) and (min-aspect-ratio: 2/1));
+:root {
+  @variant uw {
+    --room-w: 88rem;
+    --lobby-w: 76rem;
+    --panel-w: 32rem;
+  }
+}
+/* Music stickers are drawn on a fixed 330px-wide design frame and then zoomed
+   to the card, so inside it a rem must stay 16px or they'd scale twice. */
+.design-units {
+  --spacing: 4px;
+  --text-sm: 14px;
+}
+
 /* Mobile-native baseline: no 300ms double-tap wait on controls, and a
    long-press on a button doesn't select its label. */
 button,
@@ -249,7 +292,7 @@ body::before {
   color: var(--on-edge);
   font-family: var(--font-display);
   font-weight: 400;
-  font-size: 12px;
+  font-size: 0.75rem;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   line-height: 1;
@@ -267,7 +310,7 @@ body::before {
 /* Kicker / metadata label */
 .kicker {
   font-weight: 800;
-  font-size: 11px;
+  font-size: 0.6875rem;
   letter-spacing: 0.2em;
   text-transform: uppercase;
 }
@@ -384,6 +427,28 @@ body::before {
   border-radius: 9999px;
   background: #fff;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+}
+
+/* Lucide icons get their size as a px prop: let them follow the root on big
+   monitors. A new size={n} needs a line here to scale. */
+@media (min-width: 1920px) {
+  svg.lucide:not(.design-units *) {
+    &[width="8"] { width: 0.5rem; height: 0.5rem; }
+    &[width="10"] { width: 0.625rem; height: 0.625rem; }
+    &[width="11"] { width: 0.6875rem; height: 0.6875rem; }
+    &[width="12"] { width: 0.75rem; height: 0.75rem; }
+    &[width="13"] { width: 0.8125rem; height: 0.8125rem; }
+    &[width="14"] { width: 0.875rem; height: 0.875rem; }
+    &[width="15"] { width: 0.9375rem; height: 0.9375rem; }
+    &[width="16"] { width: 1rem; height: 1rem; }
+    &[width="17"] { width: 1.0625rem; height: 1.0625rem; }
+    &[width="18"] { width: 1.125rem; height: 1.125rem; }
+    &[width="19"] { width: 1.1875rem; height: 1.1875rem; }
+    &[width="20"] { width: 1.25rem; height: 1.25rem; }
+    &[width="22"] { width: 1.375rem; height: 1.375rem; }
+    &[width="24"] { width: 1.5rem; height: 1.5rem; }
+    &[width="26"] { width: 1.625rem; height: 1.625rem; }
+  }
 }
 
 @layer base {
@@ -655,7 +720,7 @@ body::before {
   background: var(--t-ink);
   color: var(--t-paper);
   font-family: var(--font-archivo), Archivo, "Helvetica Neue", Arial, sans-serif;
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 800;
   letter-spacing: 0.18em;
   text-transform: uppercase;
@@ -722,7 +787,7 @@ body::before {
   color: var(--t-paper);
   /* invisible on paper, an outline on the ink burst */
   box-shadow: 0 0 0 2px var(--t-paper);
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 800;
   letter-spacing: 0.18em;
   line-height: 1;
@@ -788,7 +853,7 @@ body::before {
   background: var(--t-paper);
   color: var(--t-ink);
   box-shadow: 4px 4px 0 var(--t-edge);
-  font-size: 15px;
+  font-size: 0.9375rem;
   font-weight: 600;
   line-height: 1.3;
   rotate: -1.2deg;
@@ -804,7 +869,7 @@ body::before {
   background: var(--t-glow);
   color: var(--t-ink);
   box-shadow: 4px 4px 0 var(--t-edge);
-  font-size: 14px;
+  font-size: 0.875rem;
   font-weight: 600;
 }
 .title-error {
@@ -816,7 +881,7 @@ body::before {
   border-radius: 10px;
   background: var(--t-glow);
   color: var(--t-ink);
-  font-size: 14px;
+  font-size: 0.875rem;
   font-weight: 700;
 }
 .title-error[data-empty] {
@@ -825,17 +890,21 @@ body::before {
 .title-foot {
   margin-top: 2px;
 }
+.title-version {
+  letter-spacing: 0.08em;
+  text-transform: none;
+}
 
 @media (min-aspect-ratio: 11/10) and (min-width: 820px) {
   .title-column {
-    --t-col-w: min(540px, calc(100% - var(--t-col-left) - var(--t-pad-r)));
+    --t-col-w: min(33.75rem, calc(100% - var(--t-col-left) - var(--t-pad-r)));
     width: var(--t-col-w);
     margin: auto 0 auto calc(var(--t-col-left) + (100% - var(--t-col-left) - var(--t-pad-r) - var(--t-col-w)) / 2);
     padding: 84px 0 40px;
   }
   .title-display {
     /* vw-based twin of --t-col-w (a % inside font-size would mean the font size) */
-    font-size: min(calc(min(540px, 100vw - var(--t-col-left) - var(--t-pad-r)) / 3.6), 13svh, 156px);
+    font-size: min(calc(min(33.75rem, 100vw - var(--t-col-left) - var(--t-pad-r)) / 3.6), 13svh, 9.75rem);
   }
   .title-line {
     display: block;
@@ -905,15 +974,15 @@ body::before {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  min-height: 44px;
-  padding: 0 16px 0 8px;
+  min-height: 2.75rem;
+  padding: 0 1rem 0 0.5rem;
   border: 2px solid var(--g-ink);
   border-radius: 999px;
   background: var(--g-paper);
   color: var(--g-ink);
   box-shadow: 3px 3px 0 var(--g-ink);
   font-family: var(--font-anton), Anton, Impact, sans-serif;
-  font-size: 16px;
+  font-size: 1rem;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   white-space: nowrap;
@@ -942,13 +1011,13 @@ body::before {
 .htp-toggle-q {
   display: grid;
   place-items: center;
-  width: 26px;
-  height: 26px;
+  width: 1.625rem;
+  height: 1.625rem;
   border: 2px solid var(--g-ink);
   border-radius: 50%;
   background: var(--g-accent);
   color: var(--on-edge);
-  font-size: 15px;
+  font-size: 0.9375rem;
   line-height: 1;
 }
 .htp-layer {
@@ -967,8 +1036,8 @@ body::before {
 }
 .htp-sheet {
   position: relative;
-  width: min(560px, 100%);
-  max-height: min(88svh, 780px);
+  width: min(35rem, 100%);
+  max-height: min(88svh, 48.75rem);
   overflow: auto;
   overscroll-behavior: contain;
   padding: 22px 22px 22px;
@@ -1001,7 +1070,7 @@ body::before {
   border-radius: 999px;
   background: var(--t-ink);
   color: var(--t-paper);
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 800;
   letter-spacing: 0.18em;
   line-height: 1;
@@ -1012,7 +1081,7 @@ body::before {
   width: fit-content;
   font-family: var(--font-anton), Anton, Impact, sans-serif;
   font-weight: 400;
-  font-size: clamp(40px, 11vw, 60px);
+  font-size: clamp(40px, 11vw, 3.75rem);
   line-height: 0.9;
   text-transform: uppercase;
   color: var(--t-glow);
@@ -1062,7 +1131,7 @@ body::before {
 }
 .htp-step {
   display: grid;
-  grid-template-columns: 46px 1fr;
+  grid-template-columns: 2.875rem 1fr;
   gap: 14px;
   align-items: start;
   padding: 12px 14px 12px 12px;
@@ -1080,22 +1149,22 @@ body::before {
 .htp-num {
   display: grid;
   place-items: center;
-  width: 46px;
-  height: 46px;
+  width: 2.875rem;
+  height: 2.875rem;
   border: 2px solid var(--t-ink);
   border-radius: 50%;
   background: var(--t-ink);
   color: var(--t-glow);
   box-shadow: 3px 3px 0 var(--t-edge);
   font-family: var(--font-anton), Anton, Impact, sans-serif;
-  font-size: 26px;
+  font-size: 1.625rem;
   line-height: 1;
 }
 .htp-step-title {
   margin: 2px 0 4px;
   font-family: var(--font-anton), Anton, Impact, sans-serif;
   font-weight: 400;
-  font-size: 21px;
+  font-size: 1.3125rem;
   line-height: 1.05;
   letter-spacing: 0.02em;
   text-transform: uppercase;
@@ -1104,7 +1173,7 @@ body::before {
 }
 .htp-step-body {
   margin: 0;
-  font-size: 15px;
+  font-size: 0.9375rem;
   font-weight: 600;
   line-height: 1.38;
 }
@@ -1123,7 +1192,7 @@ body::before {
   color: var(--t-ink);
   box-shadow: 0 5px 0 var(--t-edge), 0 7px 0 var(--t-ink);
   font-family: var(--font-anton), Anton, Impact, sans-serif;
-  font-size: 22px;
+  font-size: 1.375rem;
   letter-spacing: 0.05em;
   text-transform: uppercase;
   transition: transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -1152,10 +1221,10 @@ body::before {
   .htp-num {
     width: 38px;
     height: 38px;
-    font-size: 21px;
+    font-size: 1.3125rem;
   }
   .htp-step-title {
-    font-size: 19px;
+    font-size: 1.1875rem;
   }
 }
 .htp-layer :focus-visible {
@@ -1271,8 +1340,8 @@ body::before {
 }
 /* Round arcade key (theme toggle on the title screen) */
 .arcade-round {
-  width: 44px;
-  height: 44px;
+  width: 2.75rem;
+  height: 2.75rem;
   border: 2px solid var(--g-ink);
   background: var(--g-paper);
   color: var(--g-ink);
@@ -1300,7 +1369,7 @@ body::before {
   border-radius: 12px;
   background: var(--g-paper, var(--surface, var(--paper)));
   color: var(--g-ink, var(--ink));
-  font-size: 16px; /* no iOS zoom */
+  font-size: max(16px, 1rem); /* no iOS zoom */
   font-weight: 600;
   outline: none;
 }
@@ -1320,20 +1389,20 @@ body::before {
   width: 100%;
   height: 100%;
   opacity: 0;
-  font-size: 16px; /* no iOS zoom */
+  font-size: max(16px, 1rem); /* no iOS zoom */
   cursor: text;
 }
 .code-slot {
   position: relative;
   display: grid;
   place-items: center;
-  height: 62px;
+  height: 3.875rem;
   border: 2px solid var(--g-ink);
   border-radius: 12px;
   background: var(--g-paper);
   color: var(--g-ink);
   font-family: var(--font-anton), Anton, Impact, sans-serif;
-  font-size: 34px;
+  font-size: 2.125rem;
   line-height: 1;
   box-shadow: 0 4px 0 var(--g-ink);
 }
@@ -1867,7 +1936,7 @@ body::before {
   min-height: 48px;
   padding: 0.55em 1.5em 0.5em;
   border-radius: 16px;
-  font-size: 22px;
+  font-size: 1.375rem;
   line-height: 1;
   transform: skewX(-6deg);
   box-shadow: 0 4px 0 var(--shadow-ink), 0 0 0 3px var(--glow);
@@ -1968,14 +2037,14 @@ html[data-gesturing] [data-gesture] * {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 22px;
-  height: 22px;
-  padding: 0 5px;
+  min-width: 1.375rem;
+  height: 1.375rem;
+  padding: 0 0.3125rem;
   border: 2px solid var(--ink);
   border-radius: 9999px;
   background: var(--glow);
   color: #1d070b;
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 900;
   line-height: 1;
 }
@@ -2015,8 +2084,8 @@ html[data-gesturing] [data-gesture] * {
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
+  width: 2.125rem;
+  height: 2.125rem;
   border-radius: 9999px;
   border: 2px solid var(--ink);
   background: var(--ink);
@@ -2028,8 +2097,8 @@ html[data-gesturing] [data-gesture] * {
   color: var(--on-edge);
 }
 .vol-mute-lg {
-  width: 56px;
-  height: 56px;
+  width: 3.5rem;
+  height: 3.5rem;
   border-width: 3px;
   box-shadow: 3px 3px 0 var(--shadow-ink);
 }
@@ -2040,7 +2109,7 @@ html[data-gesturing] [data-gesture] * {
 }
 
 .sticker-slider {
-  --thumb: 22px;
+  --thumb: 1.375rem;
   position: relative;
   flex-shrink: 0;
   cursor: pointer;
@@ -2050,10 +2119,10 @@ html[data-gesturing] [data-gesture] * {
   user-select: none;
 }
 .sticker-slider[data-orientation="horizontal"] {
-  height: 28px;
+  height: 1.75rem;
 }
 .sticker-slider[data-orientation="vertical"] {
-  width: 28px;
+  width: 1.75rem;
 }
 .sticker-slider-track {
   position: absolute;
@@ -2066,14 +2135,14 @@ html[data-gesturing] [data-gesture] * {
   left: 0;
   right: 0;
   top: 50%;
-  height: 12px;
+  height: 0.75rem;
   transform: translateY(-50%);
 }
 [data-orientation="vertical"] > .sticker-slider-track {
   top: 0;
   bottom: 0;
   left: 50%;
-  width: 12px;
+  width: 0.75rem;
   transform: translateX(-50%);
 }
 .sticker-slider-fill {
@@ -2136,11 +2205,11 @@ html[data-gesturing] [data-gesture] * {
 /* "Tap for sound" as a tall sticker in the side rail */
 .btn-primary.tap-sound.tap-sound-rail {
   flex-direction: column;
-  width: 64px;
+  width: 4rem;
   min-height: 0;
   padding: 12px 6px 10px;
   gap: 6px;
-  font-size: 13px;
+  font-size: 0.8125rem;
   line-height: 1.05;
   text-align: center;
   transform: rotate(-3deg);

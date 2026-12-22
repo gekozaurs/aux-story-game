@@ -365,7 +365,7 @@ export default function SubmissionPhase({ room, me, players, submissions, isHost
   const stickerOn = look.sticker !== "none";
 
   return (
-    <div className="grid items-start gap-x-8 gap-y-5 md:grid-cols-[minmax(0,1fr)_minmax(0,400px)]">
+    <div className="grid items-start gap-x-8 gap-y-5 md:grid-cols-[minmax(0,1fr)_minmax(0,var(--panel-w))]">
       {/* HUD */}
       <header className="flex flex-wrap items-end justify-between gap-3 md:col-span-2">
         <div>
@@ -512,7 +512,7 @@ export default function SubmissionPhase({ room, me, players, submissions, isHost
                   animate={{ opacity: 1, x: 0 }}
                   exit={{ opacity: 0, x: -24 }}
                   transition={{ type: "spring", bounce: 0, duration: 0.3 }}
-                  className="flex min-h-[148px] flex-col gap-3"
+                  className="flex min-h-[9.25rem] flex-col gap-3"
                 >
                   {step === "track" &&
                     (selected ? (
@@ -633,7 +633,7 @@ export default function SubmissionPhase({ room, me, players, submissions, isHost
                         ))}
                       </div>
                       {stickerOn && (
-                        <p className="text-[11px] text-white/45">
+                        <p className="text-[0.6875rem] text-white/45">
                           Drag the sticker on the story. Tap it for handles; on a phone, pinch to resize and twist to rotate.
                         </p>
                       )}

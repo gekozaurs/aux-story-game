@@ -45,7 +45,7 @@ export const ReactionBar = memo(function ReactionBar({
     <div
       role="group"
       aria-label="React"
-      className="react-strip flex w-full max-w-[420px] items-center justify-around gap-1 rounded-full px-2 py-1 lg:w-14 lg:flex-col lg:px-1 lg:py-2"
+      className="react-strip flex w-full max-w-[26.25rem] items-center justify-around gap-1 rounded-full px-2 py-1 lg:w-14 lg:flex-col lg:px-1 lg:py-2"
     >
       {REACTIONS.map((e) => (
         <button

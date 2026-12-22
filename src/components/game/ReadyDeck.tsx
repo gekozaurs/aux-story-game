@@ -75,7 +75,7 @@ function ReadyDeck({
                 {p.id === hostId && (
                   <Crown size={12} className="absolute -left-1 -top-1 text-yellow-300" aria-label="Host" />
                 )}
-                <span className="w-full truncate text-center text-[10px] font-semibold">
+                <span className="w-full truncate text-center text-[0.625rem] font-semibold">
                   {p.id === meId ? "You" : p.name}
                 </span>
               </motion.li>

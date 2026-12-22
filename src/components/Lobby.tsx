@@ -258,7 +258,7 @@ const PlayerDeck = memo(function PlayerDeck({
           {players.filter((p) => p.active).length} / {MAX_SEATS} seats
         </span>
       </div>
-      <ul className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <ul className="grid grid-cols-2 gap-3 sm:grid-cols-4 uw:grid-cols-8">
         <AnimatePresence initial={false} mode="popLayout">
           {players.map((p, i) => (
             <motion.li
@@ -285,12 +285,12 @@ const PlayerDeck = memo(function PlayerDeck({
               <span className="w-full truncate text-center text-sm font-bold">{p.name}</span>
               <div className="flex min-h-5 flex-wrap justify-center gap-1">
                 {p.id === hostId && (
-                  <span className="stamp stamp-glow text-[10px]">
+                  <span className="stamp stamp-glow text-[0.625rem]">
                     <Crown size={10} aria-hidden /> Host
                   </span>
                 )}
-                {p.id === meId && <span className="stamp stamp-ink text-[10px]">You</span>}
-                {!p.active && <span className="stamp stamp-ink text-[10px] opacity-70">Away</span>}
+                {p.id === meId && <span className="stamp stamp-ink text-[0.625rem]">You</span>}
+                {!p.active && <span className="stamp stamp-ink text-[0.625rem] opacity-70">Away</span>}
               </div>
               {onKick && p.id !== meId && (
                 <button
@@ -310,7 +310,7 @@ const PlayerDeck = memo(function PlayerDeck({
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0, scale: 0.8 }}
-              className={`sleeve-empty flex min-h-[148px] flex-col items-center justify-center gap-2 text-white/40 ${
+              className={`sleeve-empty flex min-h-[9.25rem] flex-col items-center justify-center gap-2 text-white/40 ${
                 i > 1 ? "hidden sm:flex" : ""
               }`}
             >
@@ -452,7 +452,7 @@ const BoardsPanel = memo(function BoardsPanel({
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[13px] font-medium text-white/55">
+        <span className="text-[0.8125rem] font-medium text-white/55">
           Pinterest boards{" "}
           <span className="text-xs tabular-nums text-white/50">
             {boards.length}/{MAX_BOARDS}
@@ -521,7 +521,7 @@ const BoardsPanel = memo(function BoardsPanel({
                   >
                     {b.label}
                   </a>
-                  <p className="truncate text-[11px] text-white/45">
+                  <p className="truncate text-[0.6875rem] text-white/45">
                     {ownerGone
                       ? "Owner left, so this board isn't used"
                       : `Added by ${owner.id === meId ? "you" : owner.name}`}
@@ -737,7 +737,7 @@ export default function Lobby({ room, me, players, boards, images, isHost, optim
   };
 
   return (
-    <div className="mx-auto flex w-full max-w-4xl flex-col gap-7 pb-32 md:pb-4">
+    <div className="mx-auto flex w-full max-w-[var(--lobby-w)] flex-col gap-7 pb-32 md:pb-4">
       <StickerFlood />
 
       <RoomTicket
@@ -770,7 +770,7 @@ export default function Lobby({ room, me, players, boards, images, isHost, optim
 
       {/* Start: a sticky bar on phones, inline on desktop */}
       <div className="glass-bar fixed inset-x-0 bottom-0 z-40 border-t px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] md:static md:border-0 md:bg-transparent md:p-0">
-        <div className="mx-auto max-w-4xl">
+        <div className="mx-auto max-w-[var(--lobby-w)]">
           {isHost ? (
             <>
               <MagneticButton
