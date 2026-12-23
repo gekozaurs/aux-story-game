@@ -12,7 +12,7 @@ import {
   type RoomBoard,
   type Submission,
 } from "@/types/game";
-import { nextRound, updateSettings } from "@/lib/actions";
+import { nextRound, prepareImage, updateSettings } from "@/lib/actions";
 import { initials } from "@/lib/utils";
 import StoryPlayer, { playerTrackOf } from "./StoryPlayer";
 import StoryThumb from "./StoryThumb";
@@ -118,6 +118,12 @@ export default function RoundResults({
   useEffect(() => {
     latest.current = { room, boards, players, isHost };
   });
+
+  // Pick the next photo while the winner is on screen, not after the countdown
+  useEffect(() => {
+    const { room: r, boards: b, players: p } = latest.current;
+    if (isHost && !last && r.phase === "ROUND_RESULTS") prepareImage(r, { boards: b, players: p });
+  }, [isHost, last]);
 
   const countdown = useRef<CountdownHandle>(null);
   const [expired, setExpired] = useState(false);

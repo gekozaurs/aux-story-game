@@ -73,37 +73,36 @@ export async function createRoom(name: string) {
 export async function joinRoom(code: string, name: string, existingId?: string) {
   const roomCode = code.trim().toUpperCase();
   const cleanName = name.trim().slice(0, 16);
-  const { data: room, error } = await supabase
-    .from("rooms")
-    .select("code")
-    .eq("code", roomCode)
-    .maybeSingle();
+  // Asked together: one round trip instead of three before the join itself
+  const [{ data: room, error }, mine, { count }] = await Promise.all([
+    supabase.from("rooms").select("code").eq("code", roomCode).maybeSingle(),
+    existingId
+      ? supabase
+          .from("players")
+          .select("id")
+          .eq("id", existingId)
+          .eq("room_code", roomCode)
+          .maybeSingle()
+      : null,
+    supabase
+      .from("players")
+      .select("id", { count: "exact", head: true })
+      .eq("room_code", roomCode)
+      .eq("active", true),
+  ]);
   if (error) throw new Error(error.message);
   if (!room) throw new Error("Room not found. Check the code and try again.");
 
-  if (existingId) {
-    const { data: mine } = await supabase
-      .from("players")
-      .select("id")
-      .eq("id", existingId)
-      .eq("room_code", roomCode)
-      .maybeSingle();
-    if (mine) {
-      ok(
-        await supabase
-          .from("players")
-          .update({ name: cleanName, active: true, left_at: null })
-          .eq("id", existingId)
-      );
-      return { code: roomCode, playerId: existingId, rejoined: true };
-    }
+  if (existingId && mine?.data) {
+    ok(
+      await supabase
+        .from("players")
+        .update({ name: cleanName, active: true, left_at: null })
+        .eq("id", existingId)
+    );
+    return { code: roomCode, playerId: existingId, rejoined: true };
   }
 
-  const { count } = await supabase
-    .from("players")
-    .select("id", { count: "exact", head: true })
-    .eq("room_code", roomCode)
-    .eq("active", true);
   if ((count ?? 0) >= MAX_PLAYERS) throw new Error("This room is full.");
 
   const playerId = existingId ?? uid();
@@ -308,44 +307,75 @@ interface PickedImage {
   used: string[];
 }
 
+/** Images already shown in this room, the one on screen included */
+function usedImages(room: Room): string[] {
+  const used = [...room.used_images];
+  if (room.image_url && !used.includes(room.image_url)) used.push(room.image_url);
+  return used;
+}
+
+type RandomImage = { url: string; exhausted: boolean };
+
+/** What to ask /api/images/random for */
+function imageRequest(room: Room, ctx: PoolCtx): string {
+  const sources = room.image_sources;
+  return JSON.stringify({
+    sources,
+    boards: sources.boards ? activeBoards(ctx.boards, ctx.players).map((b) => b.rss_url) : [],
+    // Custom images are looked up on the server, so no browser (not even the
+    // host's) ever downloads other players' private picks
+    roomCode: room.code,
+    vibe: room.settings.vibe,
+    exclude: usedImages(room),
+  });
+}
+
+/** Null when the API couldn't be reached or had nothing */
+async function askForImage(body: string): Promise<RandomImage | null> {
+  try {
+    const res = await fetch("/api/images/random", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      cache: "no-store",
+      body,
+    });
+    const json = await res.json();
+    return json.url ? { url: json.url as string, exhausted: Boolean(json.exhausted) } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A photo picked ahead of time, for exactly this request */
+let prepared: { body: string; image: Promise<RandomImage | null> } | null = null;
+
+/** Host: pick the next photo during the results, so the next round starts without waiting for it */
+export function prepareImage(room: Room, ctx: PoolCtx) {
+  const body = imageRequest(room, ctx);
+  if (prepared?.body !== body) prepared = { body, image: askForImage(body) };
+}
+
 /**
  * Pick the next photo from every ticked source (default feed, Pinterest
  * boards, custom images) pooled together. Images already shown in this room
  * are skipped until the whole pool has been used once.
  */
 export async function fetchImage(room: Room, ctx: PoolCtx): Promise<PickedImage> {
-  const settings = room.settings;
-  const used = [...room.used_images];
-  if (room.image_url && !used.includes(room.image_url)) used.push(room.image_url);
+  const used = usedImages(room);
   const skip = new Set(used);
   const remember = (url: string, exhausted: boolean): PickedImage => ({
     url,
     used: exhausted ? [url] : [...used, url].slice(-USED_IMAGES_CAP),
   });
 
-  const sources = room.image_sources;
-  const feeds = sources.boards ? activeBoards(ctx.boards, ctx.players).map((b) => b.rss_url) : [];
+  const body = imageRequest(room, ctx);
+  // Used once. If the players, boards or settings changed since, ask again.
+  const ready = prepared?.body === body ? prepared.image : null;
+  prepared = null;
+  const image = (await ready) ?? (await askForImage(body));
+  if (image) return remember(image.url, image.exhausted);
 
-  try {
-    const res = await fetch("/api/images/random", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      cache: "no-store",
-      body: JSON.stringify({
-        sources,
-        boards: feeds,
-        // Custom images are looked up on the server, so no browser (not even the
-        // host's) ever downloads other players' private picks
-        roomCode: room.code,
-        vibe: settings.vibe,
-        exclude: used,
-      }),
-    });
-    const json = await res.json();
-    if (json.url) return remember(json.url as string, Boolean(json.exhausted));
-  } catch {
-    /* fall through to built-in */
-  }
+  // Built-in photos
   const fresh = shuffle(MOCK_IMAGES).find((u) => !skip.has(u));
   return fresh ? remember(fresh, false) : remember(shuffle(MOCK_IMAGES)[0], true);
 }
@@ -360,9 +390,11 @@ const freshRound = {
 };
 
 export async function startGame(room: Room, ctx: PoolCtx) {
-  const img = await fetchImage(room, ctx);
-  ok(await supabase.from("submissions").delete().eq("room_code", room.code));
-  ok(await supabase.from("ratings").delete().eq("room_code", room.code));
+  const clear = async () => {
+    ok(await supabase.from("submissions").delete().eq("room_code", room.code));
+    ok(await supabase.from("ratings").delete().eq("room_code", room.code));
+  };
+  const [img] = await Promise.all([fetchImage(room, ctx), clear()]);
   ok(
     await supabase
       .from("rooms")

@@ -93,6 +93,7 @@ export default function Home() {
     localStorage.setItem(nameKey, name.trim());
     localStorage.setItem(playerKey(c), playerId);
     setLeaving(true);
+    router.prefetch(`/room/${c}`, { kind: "full" }); // loads behind the wipe
     window.setTimeout(() => router.push(`/room/${c}`), WIPE_MS);
   };
 
