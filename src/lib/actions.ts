@@ -21,7 +21,7 @@ import {
   stickerHome,
 } from "@/types/game";
 
-export const MAX_PLAYERS = 12;
+export const MAX_PLAYERS = 8;
 /** How many used image URLs a room remembers (across games) */
 const USED_IMAGES_CAP = 400;
 
