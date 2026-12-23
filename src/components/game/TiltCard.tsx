@@ -1,12 +1,14 @@
 "use client";
 
 import { memo, useEffect, useRef } from "react";
+import { scrub } from "@/lib/scrub";
 
 /**
  * Subtle pointer-driven 3D tilt + specular sheen for the story card.
  *
- * Layers: .tilt (perspective, listens) > .tilt-layer (rotateX/Y, written from
- * rAF with no CSS transition) > the card. Mouse/pen hover only: touch never
+ * Layers: .tilt (perspective, listens) > .tilt-layer (rotateX/Y, from rAF
+ * through paused animations, see scrub.ts) > the card. The sheen is one fixed
+ * gradient that moves and scales, so nothing repaints. Mouse/pen hover only: touch never
  * tilts. The moment a button is pressed inside (sticker drag, pinch, resize,
  * a tap), the card snaps flat *before* the card's own handler measures its
  * rect (capture phase), and stays flat until release, so sticker gestures map
@@ -24,11 +26,12 @@ function TiltCard({
 }) {
   const wrap = useRef<HTMLDivElement>(null);
   const layer = useRef<HTMLDivElement>(null);
-  const sheen = useRef<HTMLDivElement>(null);
+  const glare = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const w = wrap.current!;
     const l = layer.current!;
+    const g = glare.current!;
     if (!window.matchMedia("(hover: hover) and (pointer: fine)").matches) return;
 
     const cur = { x: 0, y: 0 };
@@ -36,9 +39,23 @@ function TiltCard({
     let held = false;
     let raf = 0;
 
+    const rotX = scrub(l, "rotate", -max * 2, max * 2, (v) => `x ${v}deg`, 0);
+    const rotY = scrub(l, "transform", -max * 2, max * 2, (v) => `rotateY(${v}deg)`, 0);
+    // In card sizes from its center. Y is applied inside the scale (see shine).
+    const glareX = scrub(g, "translate", -1, 1, (v) => `${v * 100}% 0%`, 0);
+    const glareScale = scrub(g, "scale", 0, 2, (v) => `${v}`, 1);
+    const glareY = scrub(g, "transform", -2, 2, (v) => `translateY(${v * 100}%)`, 0);
+
     const write = () => {
-      l.style.transform =
-        Math.abs(cur.x) + Math.abs(cur.y) < 0.01 ? "" : `rotateX(${cur.x.toFixed(2)}deg) rotateY(${cur.y.toFixed(2)}deg)`;
+      rotX.set(cur.x);
+      rotY.set(cur.y);
+    };
+    /** Light at nx, ny (0..1), reaching as far as the card's farthest corner */
+    const shine = (nx: number, ny: number, w: number, h: number) => {
+      const s = Math.hypot(Math.max(nx, 1 - nx) * w, Math.max(ny, 1 - ny) * h) / Math.hypot(w, h);
+      glareX.set(nx - 0.5);
+      glareScale.set(s);
+      glareY.set((ny - 0.5) / s);
     };
     const loop = () => {
       raf = 0;
@@ -58,8 +75,7 @@ function TiltCard({
       const ny = (e.clientY - r.top) / r.height;
       target.y = (nx - 0.5) * 2 * max;
       target.x = -(ny - 0.5) * 2 * max * 0.75;
-      sheen.current?.style.setProperty("--sx", `${(nx * 100).toFixed(1)}%`);
-      sheen.current?.style.setProperty("--sy", `${(ny * 100).toFixed(1)}%`);
+      shine(nx, ny, r.width, r.height);
       w.dataset.hot = "";
       kick();
     };
@@ -92,7 +108,7 @@ function TiltCard({
       w.removeEventListener("pointerdown", down, { capture: true });
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", up);
-      l.style.transform = "";
+      for (const s of [rotX, rotY, glareX, glareScale, glareY]) s.cancel();
     };
   }, [max]);
 
@@ -100,7 +116,9 @@ function TiltCard({
     <div ref={wrap} className={`tilt ${className}`}>
       <div ref={layer} className="tilt-layer">
         {children}
-        <div ref={sheen} className="tilt-sheen" aria-hidden />
+        <div className="tilt-sheen" aria-hidden>
+          <div ref={glare} className="tilt-glare" />
+        </div>
       </div>
     </div>
   );

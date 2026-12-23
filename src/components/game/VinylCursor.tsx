@@ -2,6 +2,7 @@
 
 import { memo, useEffect, useRef, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
+import { scrub } from "@/lib/scrub";
 
 const FINE = "(hover: hover) and (pointer: fine)";
 const INTERACTIVE =
@@ -16,6 +17,25 @@ function subscribe(cb: () => void) {
 }
 const isFine = () => window.matchMedia(FINE).matches;
 
+/** Further than any screen reaches, in px */
+const FAR = 10_000;
+
+/** Moves an element to a point */
+function mover(el: HTMLElement, at: { x: number; y: number }) {
+  const x = scrub(el, "translate", -FAR, FAR, (v) => `${v}px 0px`, at.x);
+  const y = scrub(el, "transform", -FAR, FAR, (v) => `translateY(${v}px)`, at.y);
+  return {
+    to: (p: { x: number; y: number }) => {
+      x.set(p.x);
+      y.set(p.y);
+    },
+    cancel: () => {
+      x.cancel();
+      y.cancel();
+    },
+  };
+}
+
 type State = "idle" | "hover" | "grab" | "text";
 
 /**
@@ -24,8 +44,8 @@ type State = "idle" | "hover" | "grab" | "text";
  * click. A trailing ring lags behind on a lerp.
  *
  * Fine pointers only (never mounted on touch); `pointer-events: none` on the
- * whole layer, and all motion is written straight to the DOM from one rAF
- * loop (no React renders while moving). The native cursor comes back over
+ * whole layer, and all motion comes from one rAF loop moving paused animations
+ * (see scrub.ts; no React renders while moving). The native cursor comes back over
  * text fields, and whenever a touch/pen-less tap is detected.
  */
 function VinylCursor() {
@@ -43,12 +63,14 @@ function CursorLayer() {
 
   useEffect(() => {
     const el = root.current;
-    if (!el) return;
+    if (!el || !dot.current || !ring.current) return;
     const html = document.documentElement;
     html.dataset.vinylCursor = "";
 
     const pos = { x: -100, y: -100 };
     const trail = { x: -100, y: -100 };
+    const dotMover = mover(dot.current, pos);
+    const ringMover = mover(ring.current, trail);
     let raf = 0;
     let cancelled = false;
     let visible = false;
@@ -68,15 +90,11 @@ function CursorLayer() {
 
     const loop = () => {
       raf = 0;
-      // Refs are detached before this effect's cleanup runs, so a frame can
-      // land in between: bail instead of touching a node that is gone.
-      const d = dot.current;
-      const r = ring.current;
-      if (cancelled || !d || !r) return;
+      if (cancelled) return;
       trail.x += (pos.x - trail.x) * 0.2;
       trail.y += (pos.y - trail.y) * 0.2;
-      d.style.transform = `translate3d(${pos.x}px, ${pos.y}px, 0)`;
-      r.style.transform = `translate3d(${trail.x}px, ${trail.y}px, 0)`;
+      dotMover.to(pos);
+      ringMover.to(trail);
       if (Math.abs(pos.x - trail.x) + Math.abs(pos.y - trail.y) > 0.3) raf = requestAnimationFrame(loop);
     };
     const kick = () => {
@@ -166,6 +184,8 @@ function CursorLayer() {
       cancelled = true;
       cancelAnimationFrame(raf);
       raf = 0;
+      dotMover.cancel();
+      ringMover.cancel();
       delete html.dataset.vinylCursor;
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerover", over);

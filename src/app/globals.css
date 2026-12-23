@@ -1860,7 +1860,7 @@ body::before {
 
 /* ---------- 3D tilt for the story card ----------
    .tilt (perspective) > .tilt-layer (rotate, rAF, no CSS transition) > card
-   Mouse/pen only: on touch screens TiltCard never writes a transform, so the
+   Mouse/pen only: on touch screens TiltCard never animates a transform, so the
    card gets no perspective, no promoted layer (no cached-raster softness on
    the photo / sticker) and no sheen overlay. */
 .tilt-layer {
@@ -1879,6 +1879,7 @@ body::before {
   .tilt,
   .tilt-layer {
     perspective: none;
+    rotate: none !important;
     transform: none !important;
     transform-style: flat;
     will-change: auto;
@@ -1895,13 +1896,27 @@ body::before {
   pointer-events: none;
   opacity: 0;
   mix-blend-mode: soft-light;
-  background: radial-gradient(
-    circle at var(--sx, 50%) var(--sy, 30%),
-    rgba(255, 255, 255, 0.75) 0%,
-    rgba(255, 255, 255, 0.18) 22%,
-    transparent 55%
-  );
+  overflow: hidden;
   transition: opacity 260ms ease;
+}
+/* The light: drawn once, then only moved and scaled (TiltCard) */
+.tilt-glare {
+  position: absolute;
+  inset: 0;
+  will-change: transform;
+}
+/* A square around the 9:16 card's center. Half its side is 55% of the card's
+   diagonal: where the light has faded out. */
+.tilt-glare::before {
+  content: "";
+  position: absolute;
+  inset: -13.1% -62.2%;
+  background: radial-gradient(
+    circle closest-side,
+    rgba(255, 255, 255, 0.75) 0%,
+    rgba(255, 255, 255, 0.18) 40%,
+    transparent 100%
+  );
 }
 .tilt[data-hot] .tilt-sheen {
   opacity: 1;
