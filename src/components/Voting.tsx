@@ -4,6 +4,7 @@ import { memo, useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Check, Heart, Loader2, Lock, SkipForward } from "lucide-react";
 import { lookOf, type Player, type Rating, type Room, type Submission } from "@/types/game";
+import { displayUrl } from "@/lib/pinterest";
 import { advanceStory, rateStory } from "@/lib/actions";
 import { useReactions } from "@/hooks/useReactions";
 import { toast } from "sonner";
@@ -51,7 +52,7 @@ export default function Voting({ room, me, players, submissions, ratings, isHost
     if (!nextImage) return;
     const img = new Image();
     img.decoding = "async";
-    img.src = nextImage;
+    img.src = displayUrl(nextImage); // the size StoryImage shows
   }, [nextImage]);
 
   const track = useMemo<PlayerTrack | null>(() => (current ? playerTrackOf(current) : null), [current]);

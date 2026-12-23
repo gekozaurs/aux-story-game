@@ -2,7 +2,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { MOCK_IMAGES } from "@/lib/mock";
-import { hiResPin, parsePinterestBoard, pinFallback } from "@/lib/pinterest";
+import { displayUrl, hiResPin, originalFallbacks, parsePinterestBoard } from "@/lib/pinterest";
 import { shuffle } from "@/lib/utils";
 import { supabase } from "@/lib/supabase";
 import { MAX_BOARDS } from "@/types/game";
@@ -124,8 +124,9 @@ async function fromPexels(query: string): Promise<string[]> {
  */
 function choose(pool: string[], exclude: Set<string>) {
   const shuffled = shuffle(pool);
-  // A pin shown as its 736px fallback still counts as used
-  const seen = (u: string) => exclude.has(u) || exclude.has(pinFallback(u) ?? "");
+  // A pin counts as used whatever size it was stored at (1200px or 736px fallback)
+  const used = new Set([...exclude].map(displayUrl));
+  const seen = (u: string) => used.has(displayUrl(u));
   const fresh = shuffled.find((u) => !seen(u));
   return fresh
     ? { url: fresh, exhausted: false, poolSize: pool.length }
@@ -136,20 +137,22 @@ function reply(body: Record<string, unknown>) {
   return NextResponse.json(body, { headers: { "Cache-Control": "no-store" } });
 }
 
-/** Some pin originals are missing (different file type): fall back to 736px */
+/** Some pin originals are missing (different file type): the best size that exists */
 async function verified(url: string): Promise<string> {
-  const alt = pinFallback(url);
-  if (!alt) return url;
-  try {
-    const res = await fetch(url, {
-      method: "HEAD",
-      cache: "no-store",
-      signal: AbortSignal.timeout(2500),
-    });
-    return res.ok ? url : alt;
-  } catch {
-    return alt;
-  }
+  const smaller = originalFallbacks(url);
+  if (!smaller.length) return url;
+  const exists = async (u: string) => {
+    try {
+      const res = await fetch(u, { method: "HEAD", cache: "no-store", signal: AbortSignal.timeout(2500) });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  };
+  // Asked together, so a slow host costs one timeout, not two
+  const [large, small] = smaller;
+  const [hasOriginal, hasLarge] = await Promise.all([exists(url), exists(large)]);
+  return hasOriginal ? url : hasLarge ? large : small;
 }
 
 /** The default photo pool: first source that returns anything */

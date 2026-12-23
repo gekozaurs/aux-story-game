@@ -2,6 +2,7 @@
 
 import { memo } from "react";
 import { AnimatePresence, motion } from "framer-motion";
+import { displayUrl } from "@/lib/pinterest";
 
 /**
  * Desktop-only blurred glow of the current story photo behind the layout.
@@ -20,7 +21,7 @@ function AmbientBackdrop({ url }: { url: string | null }) {
             exit={{ opacity: 0 }}
             transition={{ duration: 0.8, ease: [0.22, 1, 0.36, 1] }}
             className="absolute inset-[-10%] bg-cover bg-center blur-3xl saturate-150"
-            style={{ backgroundImage: `url("${url.replace(/"/g, "%22")}")`, willChange: "opacity" }}
+            style={{ backgroundImage: `url("${displayUrl(url).replace(/"/g, "%22")}")`, willChange: "opacity" }}
           />
         )}
       </AnimatePresence>

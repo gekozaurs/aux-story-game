@@ -2,9 +2,10 @@
 
 import { memo, useState } from "react";
 import { motion } from "framer-motion";
-import { pinFallback } from "@/lib/pinterest";
+import { displayUrls } from "@/lib/pinterest";
 
 interface Props {
+  /** As stored in the room: pins are shown at a lighter size (see displayUrls) */
   src: string;
   /** CSS filter for the photo (Clarendon, Noir, ...) */
   filter: string;
@@ -14,27 +15,23 @@ interface Props {
 
 /**
  * The story photo. Use with key={src} so state resets for each new photo.
- * - Pinterest /originals/ that fail fall back to the 736px version.
+ * - Pinterest photos show at 1200px, then try the original, then 736px.
  * - Tall photos (height >= 1.1 x width) fill the 9:16 frame (object-cover).
  * - Landscape / square photos are shown whole (object-contain) on top of a
  *   blurred, zoomed copy of themselves, like Instagram does, instead of
  *   being cropped into a blurry slice.
  */
 function StoryImage({ src, filter, priority = true }: Props) {
-  const [url, setUrl] = useState(src);
-  const [failed, setFailed] = useState(false);
+  /** How many of the URLs have failed */
+  const [tried, setTried] = useState(0);
   const [shape, setShape] = useState<"portrait" | "wide" | null>(null);
 
-  if (failed) return <div className="absolute inset-0 bg-neutral-800" />;
+  const url = displayUrls(src).at(tried);
+  if (!url) return <div className="absolute inset-0 bg-neutral-800" />;
 
   const onError = () => {
-    const alt = pinFallback(url);
-    if (alt && alt !== url) {
-      setShape(null);
-      setUrl(alt);
-    } else {
-      setFailed(true);
-    }
+    setShape(null);
+    setTried(tried + 1);
   };
 
   const common = {

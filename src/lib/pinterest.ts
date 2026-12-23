@@ -61,14 +61,30 @@ export function hiResPin(url: string): string {
   return url.replace(PIN_THUMB, "$1/originals/");
 }
 
+/** Any size of a pin's image: /originals/, /1200x/, /736x/ ... */
+const PIN_SIZE = /^(https?:\/\/i\.pinimg\.com)\/(?:originals|\d+x\d*)\//i;
+
+const pinAt = (url: string, size: "originals" | "1200x" | "736x") => url.replace(PIN_SIZE, `$1/${size}/`);
+
 /**
- * If an /originals/ pin fails to load (some originals are a different file type),
- * the 736px version always exists. Returns null when there is nothing to fall back to.
+ * URLs to try, in order, for showing a photo. Pins show at 1200px: as sharp as
+ * the original in the story card, without the 12-megapixel ones (~46 MB each
+ * once decoded). Some originals are missing; the smaller sizes always exist.
+ * Rooms store the original, and "Save story" uses it. Other URLs: just the URL.
  */
-export function pinFallback(url: string): string | null {
-  return /i\.pinimg\.com\/originals\//i.test(url)
-    ? url.replace(/\/originals\//i, "/736x/")
-    : null;
+export function displayUrls(url: string): string[] {
+  return PIN_SIZE.test(url) ? [pinAt(url, "1200x"), pinAt(url, "originals"), pinAt(url, "736x")] : [url];
+}
+
+/** The size every screen shows (one size, so it's downloaded once) */
+export const displayUrl = (url: string): string => displayUrls(url)[0];
+
+/** Full resolution of a pin shown at any size (other URLs unchanged) */
+export const originalUrl = (url: string): string => pinAt(url, "originals");
+
+/** What to use instead of a pin's original when it's missing, best first */
+export function originalFallbacks(url: string): string[] {
+  return /i\.pinimg\.com\/originals\//i.test(url) ? [pinAt(url, "1200x"), pinAt(url, "736x")] : [];
 }
 
 /**

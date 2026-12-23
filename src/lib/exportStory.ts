@@ -1,5 +1,7 @@
 "use client";
 
+import { originalUrl } from "./pinterest";
+
 const PIXEL_RATIO = 2;
 /** Wait this long for a host to answer, then this long for the whole file */
 const RESPONSE_MS = 12_000;
@@ -70,9 +72,14 @@ function toDataUrl(blob: Blob): Promise<string> {
   });
 }
 
-/** An image as a data URL, so it can never taint the canvas */
+/**
+ * An image as a data URL, so it can never taint the canvas. Pins are on screen
+ * at a lighter size: save the original, or the one shown if that can't be had.
+ */
 async function inlineImage(url: string, w: number, h: number): Promise<string> {
-  return toDataUrl(await fitToFrame(await loadMedia(url, "image"), w, h));
+  const load = async (u: string) => fitToFrame(await loadMedia(u, "image"), w, h);
+  const full = originalUrl(url);
+  return toDataUrl(await (full === url ? load(url) : load(full).catch(() => load(url))));
 }
 
 const kept = (n: Node) => !(n instanceof Element && n.closest("[data-export-ignore]"));
