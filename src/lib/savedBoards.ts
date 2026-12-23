@@ -224,10 +224,6 @@ const serverSnapshot = () => EMPTY;
 
 /* ------------------------------- API ------------------------------- */
 
-export function listSavedBoards(): readonly SavedBoard[] {
-  return snapshot();
-}
-
 function newId() {
   try {
     return crypto.randomUUID();
