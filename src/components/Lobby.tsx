@@ -16,6 +16,7 @@ import {
   type Vibe,
 } from "@/types/game";
 import {
+  MAX_PLAYERS,
   addBoard,
   kickPlayer,
   removeBoard,
@@ -236,8 +237,6 @@ const RoomTicket = memo(function RoomTicket({
 /*  Player deck: one record sleeve per player, empty sleeves wait      */
 /* ------------------------------------------------------------------ */
 
-const MAX_SEATS = 8;
-
 const PlayerDeck = memo(function PlayerDeck({
   players,
   hostId,
@@ -249,13 +248,13 @@ const PlayerDeck = memo(function PlayerDeck({
   meId: string;
   onKick?: (p: Player) => void;
 }) {
-  const empty = Math.max(0, MAX_SEATS - players.length);
+  const empty = Math.max(0, MAX_PLAYERS - players.length);
   return (
     <section aria-label="Players">
       <div className="mb-3 flex items-baseline justify-between">
         <h2 className="display display-skew text-3xl">The crew</h2>
         <span className="kicker tabular-nums text-white/55">
-          {players.filter((p) => p.active).length} / {MAX_SEATS} seats
+          {players.filter((p) => p.active).length} / {MAX_PLAYERS} seats
         </span>
       </div>
       <ul className="grid grid-cols-2 gap-3 sm:grid-cols-4 uw:grid-cols-8">

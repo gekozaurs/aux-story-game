@@ -2,9 +2,9 @@
 
 All notable changes to Aux Stories. Versions follow [Semantic Versioning](https://semver.org/); the current version lives in `package.json` and is shown in the title screen footer.
 
-## [Unreleased] - 2026-12-23
+## [0.4.0] - 2026-12-23 · Beta 4
 
-Save stories as a video or a picture, a bigger stage on big monitors, and far fewer database requests.
+Save stories as a video or a picture, smoother screens, faster loading, a bigger stage on big monitors, and far fewer database requests.
 
 > **Setup:** run `npm install`. Saving stories adds two packages, `modern-screenshot` and `mediabunny`.
 
@@ -16,7 +16,20 @@ Save stories as a video or a picture, a bigger stage on big monitors, and far fe
 - **Image and audio proxy** (`/api/images/proxy`): serves photos, cover art and song previews whose hosts block cross-origin reads, so they can be exported. HTTPS only, with a strict host allowlist that is checked again on every redirect to prevent SSRF, plus file type and size (20 MB) limits.
 - **Daily keep-alive** (`/api/cron/keep-alive`, `vercel.json`): a few small reads a day, so Supabase's free tier is less likely to pause the project. Needs `CRON_SECRET` in Vercel.
 
+### Performance
+Frame rates were measured in Chrome on a 165 Hz desktop; "CPU ÷6" means with the processor slowed down six times.
+- **Title screen:** the ring spins on its own layer and the beat runs as CSS animations, instead of restyling the page every frame. Desktop went from 68–70 to 165 fps, and CPU ÷6 from 31 to 85–86 fps.
+- **Results and game over:** the countdown (`RoundCountdown`) re-renders alone, once a second, and drains with one CSS animation. `RoundResults` and `GameOver` pass stable props, so the story player can skip renders. CPU ÷6 went from 110–118 to 157–158 fps.
+- **Cursor, card tilt and shine** move through paused Web Animations (`src/lib/scrub.ts`), so Chrome no longer rebuilds the page's layers every frame. Voting at CPU ÷6 went from about 51 to about 123 fps.
+
 ### Changed
+- **Faster loading:**
+  - The room page loads while the title screen's wipe plays, not after it.
+  - Joining looks up the room, the saved player and the player count at the same time.
+  - Starting a game clears old picks in the background while the photo is being chosen.
+  - The host picks the next round's photo during the results countdown, and asks again if players, boards or settings change.
+- **Pinterest photos** are shown at 1200px (`1200x`), falling back to `originals` and then `736x`. Rooms still store the original, which is used by "Save story" and to spot photos that were already used.
+- **Rooms hold up to 8 players** (was 12). The lobby's seat count now uses the same `MAX_PLAYERS` as the join check.
 - **YouTube songs keep their Apple preview link** when locked in, so new stories can be saved as MP4.
 - **Ultrawide scaling:** from 1920px up, type, spacing, controls and the story card grow together, held back by the screen height. 21:9 screens also get wider columns. The scaling lives in `globals.css`; `useRemScale.ts` covers the few sizes computed in JavaScript. Smaller screens are unchanged.
 - **Lighter Supabase sync** (`useRoom.ts`): about 60% fewer table reads per player in a live test. No database changes.
@@ -34,6 +47,8 @@ Save stories as a video or a picture, a bigger stage on big monitors, and far fe
 - Song search uses YouTube Music when iTunes is down or rate-limited, instead of showing demo songs.
 - The volume and reaction controls beside the story card scroll with the card instead of sticking to the top of the screen.
 - The version badge on the landing page is now a stamp that's readable in both light and dark themes. It still reads its number from `package.json`.
+- The lobby's Start game bar no longer shows a stray line above the button on desktop, and leaves room for the hint below it.
+- The Create room button glows only on hover and keyboard focus.
 - The host re-reads the picks from the database before voting starts, so a song withdrawn at the last second no longer counts as locked in. A story missing from the host's copy is also checked there before it's skipped.
 
 ### Known limitations
@@ -41,6 +56,9 @@ Save stories as a video or a picture, a bigger stage on big monitors, and far fe
 - YouTube songs locked in before this update have no stored preview, so they save as PNG.
 - A story can't be saved at all if its photo comes from a host that blocks cross-origin reads and isn't on the proxy's allowlist (possible with custom image links).
 - Safari leaves soft shadows out of exports, and needs version 26 or later to save MP4s.
+
+### Removed
+- Unused font and saved-board exports, and the unused `@supabase/server` package.
 
 ## [0.3.2] - 2026-12-22 · Beta 3 hotfix
 

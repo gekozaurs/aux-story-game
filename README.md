@@ -2,7 +2,7 @@
 
 **A multiplayer music party game.** Everyone gets the same photo, picks the song that fits it best, styles it like an Instagram Story, and the room rates each story out of ten hearts. Best taste wins.
 
-> **Status: beta.** The game plays end to end and is ready for friend testing. Expect rough edges. See [Known limitations](#known-limitations).
+> **Status: beta (v0.4.0).** The game plays end to end and is ready for friend testing. Expect rough edges. See [Known limitations](#known-limitations).
 
 ---
 
@@ -21,7 +21,7 @@
 - Real-time rooms with 5-character codes, invite links and QR codes; rejoin with the same code after a disconnect
 - Automatic host failover if the host leaves or drops offline
 - Room settings: rounds (2–5), submission timer (60s / 90s / unlimited), photo skips (decided by a 2/3 vote), snippet length (15s / 30s), anonymous mode
-- Photo sources: default vibe feeds, shared Pinterest boards, custom image links and uploads (private to each player)
+- Photo sources: default vibe feeds, shared Pinterest boards, custom image links and uploads (private to each player). Pinterest photos are shown at 1200px, and saved stories use the original
 - **Saved Pinterest boards:** save a board once and load it into any future room in one tap (stored in your browser, per display name)
 - **Song search via the iTunes catalog** (no API key, no quota), with a waveform scrubber to pick the snippet
 - **Hybrid music resolution:** a picked song is matched to a full-length YouTube video using YouTube Music, then `yt-search`, then the YouTube Data API as a last resort. Results are cached in Supabase for up to 30 days. If nothing matches, the player is asked to pick another song.
@@ -40,6 +40,15 @@
 - Custom vinyl cursor (mouse/trackpad only), magnetic buttons, 3D tilting story card, phase-transition wipes, lobby sticker flood
 - Story controls (volume, reactions) sit in a side rail beside the card on wide screens and stack under it on phones. The volume control is a draggable sticker slider; phones get a sound on/off toggle instead
 - Scales up on 1920px and wider monitors, with wider columns on 21:9
+
+## What's new in v0.4.0
+
+- **Performance:** the title, voting and results screens run much smoother (title screen: 68–70 to 165 fps on a 165 Hz desktop; voting on a CPU slowed six times: about 51 to about 123 fps)
+- **Loading:** rooms load during the title wipe, joining is faster, and the next round's photo is picked during the results countdown
+- **Images:** Pinterest photos are shown at 1200px, while "Save story" keeps the original
+- **UI & fixes:** cleaner Start game bar, Create room glows only on hover or focus, and rooms are capped at 8 players everywhere
+
+Full notes, including Save Story and lighter database sync, are in the [changelog](CHANGELOG.md).
 
 ## Tech stack
 
@@ -132,6 +141,7 @@ src/
   hooks/                     useRoom (realtime state), useHostAutomation, useHostFailover, useReactions, useRoomChat
   lib/                       actions (all database writes), stats, savedBoards, pinterest …
   lib/exportStory.ts         Story export: PNG, with exportScene.ts and exportVideo.ts for MP4
+  lib/scrub.ts               Pointer-driven motion (cursor, tilt, shine) through paused Web Animations
   lib/music/                 itunes, ytmusic, ytSearch, youtube (resolver tiers), match, cache, timing
   lib/supabaseAdmin.ts       Service-role client (server only)
   types/game.ts              Shared types and defaults
