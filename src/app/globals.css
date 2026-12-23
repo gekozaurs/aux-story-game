@@ -1059,27 +1059,55 @@ body::before {
 
 /* Keys on the title: edge band + ink rim so the depth reads on paper and on the burst */
 .title-screen .arcade-btn {
-  --arc-halo: 0 0 0 transparent;
-  box-shadow: 0 5px 0 var(--t-edge), 0 7px 0 var(--t-ink), var(--arc-halo);
+  --arc-depth: 0 5px 0 var(--t-edge), 0 7px 0 var(--t-ink);
+  box-shadow: var(--arc-depth);
 }
 .title-screen .arcade-btn:active:not(:disabled) {
+  --arc-depth: 0 0 0 var(--t-edge), 0 1px 0 var(--t-ink);
   transform: translateY(6px);
-  box-shadow: 0 0 0 var(--t-edge), 0 1px 0 var(--t-ink), var(--arc-halo);
+  box-shadow: var(--arc-depth);
 }
 @media (hover: hover) and (pointer: fine) {
   .title-screen .arcade-btn:hover:not(:disabled) {
-    box-shadow: 0 8px 0 var(--t-edge), 0 10px 0 var(--t-ink), var(--arc-halo);
+    --arc-depth: 0 8px 0 var(--t-edge), 0 10px 0 var(--t-ink);
+    box-shadow: var(--arc-depth);
   }
   .title-screen .arcade-btn:hover:active:not(:disabled) {
+    --arc-depth: 0 0 0 var(--t-edge), 0 1px 0 var(--t-ink);
     transform: translateY(6px);
-    box-shadow: 0 0 0 var(--t-edge), 0 1px 0 var(--t-ink), var(--arc-halo);
+    box-shadow: var(--arc-depth);
   }
 }
-/* The play key: lit glow face, halo breathing on the beat */
+/* The play key: lit face, flat at rest. A soft halo fades in on hover and
+   keyboard focus (opacity only). It repeats the key's own depth, so the halo
+   stays behind it. */
 .title-screen .title-play {
-  --arc-halo: 0 0 calc(10px + var(--vhp-beat, 0) * 22px) var(--t-halo);
+  position: relative;
   background: var(--t-glow);
   color: var(--t-ink);
+}
+.title-play::after {
+  content: "";
+  position: absolute;
+  inset: -2px; /* the key's border box */
+  border-radius: 14px;
+  box-shadow: var(--arc-depth), 0 0 16px var(--t-halo);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 160ms ease,
+    box-shadow 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.title-play:active::after {
+  transition-duration: 160ms, 40ms;
+}
+.title-play:focus-visible::after {
+  opacity: 1;
+}
+@media (hover: hover) and (pointer: fine) {
+  .title-play:hover:not(:disabled)::after {
+    opacity: 1;
+  }
 }
 .title-screen .game-input,
 .title-screen .code-slot {

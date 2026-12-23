@@ -770,8 +770,8 @@ export default function Lobby({ room, me, players, boards, images, isHost, optim
         />
       </div>
 
-      {/* Start: a sticky bar on phones, inline on desktop */}
-      <div className="glass-bar fixed inset-x-0 bottom-0 z-40 border-t px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] md:static md:border-0 md:bg-transparent md:p-0">
+      {/* Start: a sticky bar on phones, inline on desktop (`!` because .glass-bar is unlayered CSS) */}
+      <div className="glass-bar fixed inset-x-0 bottom-0 z-40 border-t px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] md:static md:border-0! md:bg-transparent! md:p-0">
         <div className="mx-auto max-w-[var(--lobby-w)]">
           {isHost ? (
             <>
@@ -789,7 +789,8 @@ export default function Lobby({ room, me, players, boards, images, isHost, optim
                 Start game
               </MagneticButton>
               {activeCount < 2 && (
-                <p className="mt-2 text-center text-xs text-white/55">
+                // Clears the key's shadow, plus its magnetic pull on desktop
+                <p className="mt-3 text-center text-xs text-white/55 md:mt-5">
                   You need 2+ players to rate stories. You can still start alone to test.
                 </p>
               )}
