@@ -52,6 +52,10 @@ export default function GameOver({ room, me, players, submissions, ratings, isHo
   const [busy, setBusy] = useState(false);
   const [sel, setSel] = useState(0);
   const current = stories[sel] ?? stories[0];
+  const sub = current?.sub;
+  // Stable objects, so the memoized StoryPlayer can skip renders
+  const track = useMemo(() => (sub ? playerTrackOf(sub) : null), [sub]);
+  const look = useMemo(() => (sub ? lookOf(sub) : undefined), [sub]);
   const playerRef = useRef<HTMLElement>(null);
 
   // A tap on a round winner loads that story into the big player below
@@ -228,12 +232,12 @@ export default function GameOver({ room, me, players, submissions, ratings, isHo
           <div className="stage flex flex-col items-center">
             <StoryPlayer
               imageUrl={current.sub.image_url}
-              track={playerTrackOf(current.sub)}
+              track={track}
               startSec={current.sub.start_sec}
               snippetSec={room.settings.snippetSeconds}
               label={`${current.owner?.name ?? "Player"}'s Story`}
               sublabel={`Round ${current.sub.round}`}
-              look={lookOf(current.sub)}
+              look={look}
               segments={stories.length}
               activeIndex={sel}
             />

@@ -16,7 +16,7 @@
 //
 // Layers, each owning one transform (never animated by CSS while dragging):
 //   .vhs-record (position, CSS) > .vhs-par (pointer parallax, rAF `translate`)
-//   > svg g (rotation, rAF `transform` attribute).
+//   > svg (rotation, rAF `rotate`, on its own layer: drawn once, then only spun).
 // The drag target (.vhs-hit) is a circle on the position layer; the scene root
 // itself takes no pointer events, so the menu above it is always clickable.
 //
@@ -161,7 +161,7 @@ interface Geo {
 export interface VinylHalftoneSceneProps {
   /** Ink preset: "rhythm" (hot pink on oxblood) or "newsprint" (light theme). */
   preset?: VinylPreset;
-  /** Tempo of the burst's pulse and the --vhp-beat CSS variable. */
+  /** Tempo of the burst's pulse. Must match --beat, which times the CSS side. */
   bpm?: number;
   /** Text that runs round the spinning label edge. */
   ringText: string;
@@ -174,8 +174,9 @@ export interface VinylHalftoneSceneProps {
 }
 
 /**
- * Writes `--vhp-beat` (0–1) and `--vhp-slice` on the scene's parent element
- * every frame, so the title type above it can pulse with the burst.
+ * The title type above it pulses with the burst through CSS
+ * keyframes (`title-beat-*` in globals.css). The scene only lines their start
+ * time up with the shader's clock, so nothing is restyled per frame.
  */
 function VinylHalftoneScene({ preset = "rhythm", bpm = 120, ringText, label, burstRef, hint }: VinylHalftoneSceneProps) {
   const [gl, setGl] = React.useState(true);
@@ -186,7 +187,7 @@ function VinylHalftoneScene({ preset = "rhythm", bpm = 120, ringText, label, bur
   const recRef = React.useRef<HTMLDivElement>(null);
   const hitRef = React.useRef<HTMLDivElement>(null);
   const parRef = React.useRef<HTMLDivElement>(null);
-  const ringRef = React.useRef<SVGGElement>(null);
+  const ringRef = React.useRef<SVGSVGElement>(null);
   const opts = React.useRef({ bpm, colors: PRESETS[preset] ?? PRESETS.rhythm });
   // Latest props for the animation loop, synced after render (never during it)
   React.useLayoutEffect(() => {
@@ -296,7 +297,6 @@ function VinylHalftoneScene({ preset = "rhythm", bpm = 120, ringText, label, bur
     const t0 = performance.now();
     let last = t0;
     let raf = 0;
-    let lastBeat = "";
 
     const frame = (now: number) => {
       const o = opts.current;
@@ -311,7 +311,7 @@ function VinylHalftoneScene({ preset = "rhythm", bpm = 120, ringText, label, bur
       }
       const off = L.scratching ? 1 : Math.min(1, Math.abs(L.vel - MOTOR) / 500);
       L.scratch += (off - L.scratch) * Math.min(1, dt * 8);
-      ringRef.current?.setAttribute("transform", "rotate(" + (L.rot % 360).toFixed(2) + ")");
+      if (ringRef.current) ringRef.current.style.rotate = (L.rot % 360).toFixed(2) + "deg";
       // Scratch audio follows the hand; a record held still (no moves lately) goes quiet
       if (L.scratching) scratchUpdate(now - L.lastT > 60 ? 0 : Math.abs(L.vel));
 
@@ -324,12 +324,6 @@ function VinylHalftoneScene({ preset = "rhythm", bpm = 120, ringText, label, bur
       if (parRef.current) parRef.current.style.translate = (-px * 0.6).toFixed(1) + "px " + (-py * 0.6).toFixed(1) + "px";
 
       const beat = beatAt(ms, o.bpm);
-      const b = beat.toFixed(2);
-      if (b !== lastBeat) {
-        lastBeat = b;
-        host.style.setProperty("--vhp-beat", b);
-        host.style.setProperty("--vhp-slice", Math.round(((ms * 0.37) % 70) + 5) + "%");
-      }
 
       if (ctx && prog && canvas) {
         const c = o.colors;
@@ -368,6 +362,18 @@ function VinylHalftoneScene({ preset = "rhythm", bpm = 120, ringText, label, bur
       raf = requestAnimationFrame(frame);
     };
     raf = requestAnimationFrame(frame);
+
+    // ---- the beat in CSS: start every title-beat-* animation on the shader's clock ----
+    const syncBeat = () => {
+      for (const a of host.getAnimations({ subtree: true }))
+        if (a instanceof CSSAnimation && a.animationName.startsWith("title-beat")) a.startTime = t0;
+    };
+    // Line up any that start (or restart) later too
+    const onAnimStart = (e: AnimationEvent) => {
+      if (e.animationName.startsWith("title-beat")) syncBeat();
+    };
+    syncBeat();
+    host.addEventListener("animationstart", onAnimStart);
 
     // ---- scratching (on the record only) ----
     const angleOf = (e: PointerEvent) => {
@@ -441,8 +447,7 @@ function VinylHalftoneScene({ preset = "rhythm", bpm = 120, ringText, label, bur
       window.removeEventListener("pointermove", onLean);
       document.documentElement.removeEventListener("pointerleave", onOut);
       canvas?.removeEventListener("webglcontextlost", onLost);
-      host.style.removeProperty("--vhp-beat");
-      host.style.removeProperty("--vhp-slice");
+      host.removeEventListener("animationstart", onAnimStart);
     };
   }, [burstRef]);
 
@@ -456,8 +461,8 @@ function VinylHalftoneScene({ preset = "rhythm", bpm = 120, ringText, label, bur
 
       <div ref={recRef} className="vhs-record">
         <div ref={parRef} className="vhs-par">
-          <svg className="vhs-ring" viewBox="-1000 -1000 2000 2000">
-            <g ref={ringRef}>
+          <svg ref={ringRef} className="vhs-ring" viewBox="-1000 -1000 2000 2000">
+            <g>
               <defs>
                 <path
                   id={ringId}

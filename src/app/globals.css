@@ -636,6 +636,7 @@ body::before {
   width: 100%;
   height: 100%;
   overflow: visible;
+  will-change: transform; /* spun by rAF: keep the drawing on its own layer */
   animation: vhs-fade 900ms 200ms both;
 }
 .vhs-ring text {
@@ -812,7 +813,10 @@ body::before {
   position: relative;
   display: inline-block;
   transform-origin: left bottom;
-  transform: skewX(-7deg) rotate(-3deg) scale(calc(1 + var(--vhp-beat, 0) * 0.03));
+  /* The beat scales it through `scale`, so the shadows are drawn only once */
+  transform: skewX(-7deg) rotate(-3deg);
+  will-change: transform;
+  animation: title-beat-pop var(--beat, 536ms) linear infinite;
   text-shadow:
     -0.012em -0.012em 0 var(--t-ink),
     0.012em -0.012em 0 var(--t-ink),
@@ -832,17 +836,130 @@ body::before {
   pointer-events: none;
   text-shadow: none;
   mix-blend-mode: screen;
-  clip-path: inset(var(--vhp-slice, 40%) 0 calc(100% - var(--vhp-slice, 40%) - 18%) 0);
+  clip-path: inset(40% 0 42% 0);
+  will-change: transform;
 }
 .title-line::before {
   color: #ff2a55;
   opacity: 0.55;
-  transform: translate(calc(-0.02em - var(--vhp-beat, 0) * 0.03em), 0.006em);
+  animation:
+    title-beat-left var(--beat, 536ms) linear infinite,
+    title-beat-slice 189.2ms linear infinite;
 }
 .title-line::after {
   color: #2ae4ff;
   opacity: 0.4;
-  transform: translate(calc(0.02em + var(--vhp-beat, 0) * 0.03em), -0.006em);
+  animation:
+    title-beat-right var(--beat, 536ms) linear infinite,
+    title-beat-slice 189.2ms linear infinite;
+}
+/* The beat: a hard hit that decays before the next (beatAt() in
+   VinylHalftoneScene.tsx, sampled). The scene sets every title-beat-* start time
+   to the shader's clock, so type and starburst hit together. */
+@keyframes title-beat-pop {
+  0% {
+    scale: 1.03;
+  }
+  4% {
+    scale: 1.0241;
+  }
+  8% {
+    scale: 1.0193;
+  }
+  13% {
+    scale: 1.0147;
+  }
+  20% {
+    scale: 1.01;
+  }
+  30% {
+    scale: 1.0058;
+  }
+  43% {
+    scale: 1.0028;
+  }
+  60% {
+    scale: 1.0011;
+  }
+  80% {
+    scale: 1.0004;
+  }
+  100% {
+    scale: 1.0001;
+  }
+}
+@keyframes title-beat-left {
+  0% {
+    transform: translate(-0.05em, 0.006em);
+  }
+  4% {
+    transform: translate(-0.0441em, 0.006em);
+  }
+  8% {
+    transform: translate(-0.0393em, 0.006em);
+  }
+  13% {
+    transform: translate(-0.0347em, 0.006em);
+  }
+  20% {
+    transform: translate(-0.03em, 0.006em);
+  }
+  30% {
+    transform: translate(-0.0258em, 0.006em);
+  }
+  43% {
+    transform: translate(-0.0228em, 0.006em);
+  }
+  60% {
+    transform: translate(-0.0211em, 0.006em);
+  }
+  80% {
+    transform: translate(-0.0204em, 0.006em);
+  }
+  100% {
+    transform: translate(-0.0201em, 0.006em);
+  }
+}
+@keyframes title-beat-right {
+  0% {
+    transform: translate(0.05em, -0.006em);
+  }
+  4% {
+    transform: translate(0.0441em, -0.006em);
+  }
+  8% {
+    transform: translate(0.0393em, -0.006em);
+  }
+  13% {
+    transform: translate(0.0347em, -0.006em);
+  }
+  20% {
+    transform: translate(0.03em, -0.006em);
+  }
+  30% {
+    transform: translate(0.0258em, -0.006em);
+  }
+  43% {
+    transform: translate(0.0228em, -0.006em);
+  }
+  60% {
+    transform: translate(0.0211em, -0.006em);
+  }
+  80% {
+    transform: translate(0.0204em, -0.006em);
+  }
+  100% {
+    transform: translate(0.0201em, -0.006em);
+  }
+}
+/* The slice sweeps down the type, 5% to 75%, over and over */
+@keyframes title-beat-slice {
+  from {
+    clip-path: inset(5% 0 77% 0);
+  }
+  to {
+    clip-path: inset(75% 0 7% 0);
+  }
 }
 .title-tag {
   max-width: 36ch;
@@ -1822,6 +1939,88 @@ body::before {
   100% {
     opacity: 0;
     transform: translateY(-80px) skewX(-7deg) scale(1.04);
+  }
+}
+
+/* ---------- Round countdown (RoundCountdown.tsx) ----------
+   Drains over --rc-ms. The left half of the ring turns away first, then the
+   right; each is clipped to its own side. */
+.rc-half {
+  position: absolute;
+  inset: 0 50% 0 0;
+  overflow: hidden;
+}
+.rc-half-right {
+  inset: 0 0 0 50%;
+}
+.rc-half > svg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 200%;
+  max-width: none;
+  height: 100%;
+}
+.rc-half-right > svg {
+  left: -100%;
+}
+.rc-arc-left,
+.rc-arc-right,
+.rc-cap,
+.rc-tip,
+.rc-bar {
+  animation: rc-tip var(--rc-ms, 6000ms) linear both;
+  animation-play-state: var(--rc-play, running);
+}
+.rc-arc-left {
+  animation-name: rc-left;
+}
+.rc-arc-right {
+  animation-name: rc-right;
+}
+.rc-cap {
+  animation-name: rc-cap;
+}
+.rc-bar {
+  animation-name: rc-bar;
+}
+@keyframes rc-left {
+  50%,
+  100% {
+    transform: rotate(-180deg);
+  }
+}
+@keyframes rc-right {
+  0%,
+  50% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(-180deg);
+  }
+}
+@keyframes rc-tip {
+  99.9% {
+    opacity: 1;
+  }
+  to {
+    transform: rotate(-360deg);
+    opacity: 0;
+  }
+}
+/* Empty means empty: no dot left at the top */
+@keyframes rc-cap {
+  0%,
+  99.9% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes rc-bar {
+  to {
+    transform: scaleX(0);
   }
 }
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { toast } from "sonner";
 import { ArrowRight, Crown, EyeOff, Heart, Loader2, Trophy } from "lucide-react";
@@ -33,6 +33,28 @@ interface Props {
 /** Round Complete auto-advances after this long */
 const ADVANCE_MS = 6000;
 const CONFETTI = ["#f2687c", "#fff6c4", "#fbeedd", "#d63250"];
+
+/** Stops the countdown (the round is already moving on) */
+interface CountdownHandle {
+  cancel: () => void;
+}
+
+/** Owns the ticking state, so the seconds never re-render the story player */
+function AutoAdvance({
+  ref,
+  onExpire,
+  ...show
+}: {
+  ref: React.Ref<CountdownHandle>;
+  onExpire: () => void;
+  label: string;
+  status: string | null;
+  overdue: string;
+}) {
+  const { remaining, cancelled, cancel } = useCountdown(ADVANCE_MS, onExpire);
+  useImperativeHandle(ref, () => ({ cancel }), [cancel]);
+  return <RoundCountdown remaining={remaining} durationMs={ADVANCE_MS} paused={cancelled} {...show} />;
+}
 
 /**
  * Round Complete: the winning story takes the stage and plays right away.
@@ -73,6 +95,9 @@ export default function RoundResults({
   const [sel, setSel] = useState(0);
   const idx = featured[sel] ? sel : 0;
   const current = featured[idx];
+  // Stable objects, so the memoized StoryPlayer can skip renders
+  const track = useMemo(() => (current ? playerTrackOf(current) : null), [current]);
+  const look = useMemo(() => (current ? lookOf(current) : undefined), [current]);
   const last = room.round >= room.settings.rounds;
   const anon = room.settings.anonymous;
   const showBoard = room.settings.showRoundLeaderboard === true;
@@ -94,12 +119,13 @@ export default function RoundResults({
     latest.current = { room, boards, players, isHost };
   });
 
-  const cancelRef = useRef<() => void>(() => {});
+  const countdown = useRef<CountdownHandle>(null);
+  const [expired, setExpired] = useState(false);
   const advance = useCallback(async () => {
     const { room: r, boards: b, players: p, isHost: host } = latest.current;
     if (!host || advancedRef.current || r.phase !== "ROUND_RESULTS") return;
     advancedRef.current = true;
-    cancelRef.current();
+    countdown.current?.cancel();
     setBusy(true);
     setError(null);
     try {
@@ -113,10 +139,10 @@ export default function RoundResults({
     }
   }, []);
 
-  const countdown = useCountdown(ADVANCE_MS, () => void advance());
-  useEffect(() => {
-    cancelRef.current = countdown.cancel;
-  }, [countdown.cancel]);
+  const onExpire = () => {
+    setExpired(true);
+    void advance();
+  };
 
   /* ---------- celebratory confetti, once ---------- */
   const hasWinner = !noRatings;
@@ -189,12 +215,12 @@ export default function RoundResults({
               key={current.id}
               autoPlay
               imageUrl={current.image_url ?? room.image_url}
-              track={playerTrackOf(current)}
+              track={track}
               startSec={current.start_sec}
               snippetSec={room.settings.snippetSeconds}
               label={storyLabel(current)}
               sublabel={`Round ${room.round}`}
-              look={lookOf(current)}
+              look={look}
               segments={featured.length}
               activeIndex={idx}
             />
@@ -374,13 +400,7 @@ export default function RoundResults({
           )}
         </AnimatePresence>
 
-        <RoundCountdown
-          remaining={countdown.remaining}
-          durationMs={ADVANCE_MS}
-          label={nextLabel}
-          status={status}
-          overdue={overdue}
-        />
+        <AutoAdvance ref={countdown} onExpire={onExpire} label={nextLabel} status={status} overdue={overdue} />
 
         {error && <p className="rounded-xl bg-red-500/15 px-4 py-2 text-sm text-red-300">{error}</p>}
 
@@ -400,7 +420,7 @@ export default function RoundResults({
           </MagneticButton>
         ) : (
           <p className="game-blink kicker text-center text-white/50">
-            {countdown.expired ? "● Waiting for the host…" : "● Host can skip ahead"}
+            {expired ? "● Waiting for the host…" : "● Host can skip ahead"}
           </p>
         )}
       </div>
